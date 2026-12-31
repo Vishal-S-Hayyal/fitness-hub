@@ -43,7 +43,7 @@ export function buildLoginRedirectUrl(redirectUri: string, clientId: string, sta
   url.searchParams.set("response_type", "code");
   url.searchParams.set("scope", GOOGLE_HEALTH_SCOPES);
   url.searchParams.set("access_type", "offline");
-  url.searchParams.set("prompt", "consent");
+  url.searchParams.set("prompt", "select_account consent");
   url.searchParams.set("state", state);
   return url.toString();
 }
@@ -116,15 +116,20 @@ export async function exchangeCodeForSession(
   }
 
   const existing = (await env.KV.get<StoredTokens>(TOKEN_KV_KEY, "json")) || null;
-  const record: StoredTokens = {
-    email,
-    access_token: tokens.access_token,
-    refresh_token: tokens.refresh_token || existing?.refresh_token,
-    expires_at: Date.now() + Number(tokens.expires_in || 3600) * 1000,
-    scope: tokens.scope,
-    updated_at: new Date().toISOString()
-  };
-  await env.KV.put(TOKEN_KV_KEY, JSON.stringify(record));
+  const isPrimarySyncAccount = !existing?.email || existing.email.toLowerCase() === email;
+  if (isPrimarySyncAccount) {
+    const record: StoredTokens = {
+      email,
+      access_token: tokens.access_token,
+      refresh_token: tokens.refresh_token || existing?.refresh_token,
+      expires_at: Date.now() + Number(tokens.expires_in || 3600) * 1000,
+      scope: tokens.scope,
+      updated_at: new Date().toISOString()
+    };
+    await env.KV.put(TOKEN_KV_KEY, JSON.stringify(record));
+  } else {
+    logJson("info", "oauth_viewer_login_preserved_sync_tokens", { viewerEmail: email, syncEmail: existing.email });
+  }
 
   const sessionId = crypto.randomUUID();
   const session: SessionRecord = { email, createdAt: Date.now() };
@@ -132,7 +137,11 @@ export async function exchangeCodeForSession(
     expirationTtl: 60 * 60 * 24 * 30
   });
 
-  logJson("info", "oauth_login_success", { email, hasRefreshToken: Boolean(record.refresh_token) });
+  logJson("info", "oauth_login_success", {
+    email,
+    isPrimarySyncAccount,
+    hasRefreshToken: Boolean(tokens.refresh_token || existing?.refresh_token)
+  });
   return { sessionId, email };
 }
 
