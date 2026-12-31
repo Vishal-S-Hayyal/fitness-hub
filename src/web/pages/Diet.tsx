@@ -52,13 +52,13 @@ function BarRow({ label, cur, goal, color, note }: { label: string; cur: number;
   const pct = Math.min(100, Math.round((cur / Math.max(1, goal)) * 100));
   const left = Math.max(0, Math.round(goal - cur));
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between text-[11px] tabular">
-        <span className="font-semibold">{label}{note ? <span className="text-[var(--muted)] font-normal"> · {note}</span> : null}</span>
-        <span><strong style={{ color }}>{Math.round(cur)}g</strong> <span className="text-[var(--muted)]">/ {goal}g · {left > 0 ? `${left}g left` : "Hit ✓"}</span></span>
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between text-[12.5px] tabular">
+        <span className="font-semibold">{label}{note ? <span className="text-[var(--muted)] font-normal text-[11.5px]"> · {note}</span> : null}</span>
+        <span><strong style={{ color }}>{Math.round(cur)}g</strong> <span className="text-[var(--muted)] text-[11.5px]">/ {goal}g · {left > 0 ? `${left}g left` : "Hit ✓"}</span></span>
       </div>
-      <div className="h-2 rounded-full fh-soft overflow-hidden">
-        <div className="h-full rounded-full transition-all duration-300" style={{ width: `${pct}%`, background: color }} />
+      <div className="h-2.5 rounded-full fh-soft overflow-hidden">
+        <div className="h-full rounded-full" style={{ width: `${pct}%`, background: color }} />
       </div>
     </div>
   );
@@ -151,11 +151,11 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
           </span>
         </div>
 
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <div className="h-3 rounded-full fh-soft overflow-hidden">
-            <div className="h-full rounded-full transition-all duration-300" style={{ width: `${Math.min(100, Math.round((kcalIn / kcalCap) * 100))}%`, background: kcalIn > kcalCap ? "var(--rose)" : "linear-gradient(90deg,#fb923c,#e05d2f)" }} />
+            <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.round((kcalIn / kcalCap) * 100))}%`, background: kcalIn > kcalCap ? "var(--rose)" : "linear-gradient(90deg,#fb923c,#e05d2f)" }} />
           </div>
-          <div className="flex justify-between text-[10px] text-[var(--muted)] tabular">
+          <div className="flex justify-between text-[11.5px] text-[var(--muted)] tabular">
             <span>Target band: 1,900–2,100 kcal</span>
             <span>Deficit: <strong style={{ color: deficit >= 700 ? "var(--green)" : "var(--teal)" }}>{deficit >= 0 ? `−${deficit}` : `+${Math.abs(deficit)}`} kcal</strong></span>
           </div>

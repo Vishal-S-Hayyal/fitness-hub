@@ -108,23 +108,24 @@ html, body {
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
 :root {
-  --ios-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ios-ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
 
 button {
-  transition: transform 0.16s var(--ios-ease), opacity 0.18s var(--ios-ease);
+  transition: opacity 0.14s ease, transform 0.14s ease;
 }
 button:active {
-  transform: scale(0.97);
+  opacity: 0.78;
+  transform: scale(0.985);
 }
 
-/* Subtle iOS / Bevel page entrance */
+/* Native iOS-style subtle opacity crossfade (no jump/bounce) */
 @keyframes iosPageIn {
-  from { opacity: 0; transform: translate3d(0, 6px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  from { opacity: 0.01; }
+  to { opacity: 1; }
 }
 .ios-page {
-  animation: iosPageIn 0.26s var(--ios-ease) both;
+  animation: iosPageIn 0.18s ease-out both;
 }
 
 /* Solid Rising-Fill 3D Icon Orbs */
@@ -163,14 +164,14 @@ button:active {
 
 /* Frosted Floating Bottom Nav */
 .nav-pill {
-  background: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.86);
   border: 1px solid var(--border);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
 }
 html.dark .nav-pill {
-  background: rgba(18, 25, 24, 0.86);
+  background: rgba(18, 25, 24, 0.88);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
 }
 .fh-bottom-nav {
@@ -183,7 +184,7 @@ html.dark .nav-pill {
   padding: 8px 14px calc(12px + env(safe-area-inset-bottom, 0px));
   pointer-events: none;
   z-index: 30;
-  transition: transform 0.28s var(--ios-ease), opacity 0.22s var(--ios-ease);
+  transition: transform 0.24s var(--ios-ease), opacity 0.18s ease;
   will-change: transform, opacity;
 }
 .fh-bottom-nav.nav-hide {
@@ -191,31 +192,30 @@ html.dark .nav-pill {
   opacity: 0;
 }
 
-/* iOS / Bevel Popover anchored softly to V badge */
+/* Calm iOS Popover anchored softly to V badge */
 .fh-v-popover {
-  transform: translate3d(-50%, 0, 0) scale(1);
+  transform: translate3d(-50%, 0, 0);
   opacity: 1;
-  transform-origin: calc(100% - 28px) -14px;
-  transition: transform 0.28s var(--ios-ease), opacity 0.22s var(--ios-ease);
+  transition: opacity 0.18s ease, transform 0.2s var(--ios-ease);
   will-change: transform, opacity;
 }
 .fh-v-popover.v-closed {
-  transform: translate3d(-50%, -8px, 0) scale(0.94);
+  transform: translate3d(-50%, -6px, 0);
   opacity: 0;
-  transition: transform 0.2s var(--ios-ease), opacity 0.16s var(--ios-ease);
+  transition: opacity 0.14s ease, transform 0.16s ease;
   pointer-events: none !important;
 }
 .fh-v-popover.v-closed .fh-v-popover-inner {
   pointer-events: none !important;
 }
 
-/* Smooth iOS-style grid-row accordions */
+/* Calm native-feeling accordions */
 .acc-wrap {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
   pointer-events: none;
-  transition: grid-template-rows 0.3s var(--ios-ease), opacity 0.22s var(--ios-ease);
+  transition: grid-template-rows 0.22s var(--ios-ease), opacity 0.18s ease;
 }
 .acc-wrap.open {
   grid-template-rows: 1fr;

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { RefreshCw, ShieldCheck } from "lucide-react";
+import { Moon, RefreshCw, ShieldCheck, Sun } from "lucide-react";
 import { apiFetch } from "./lib/api";
 import TodayPage from "./pages/Today";
 import SleepPage from "./pages/Sleep";
@@ -288,10 +288,10 @@ export default function App() {
       {/* Locked Top Toolbar */}
       <header className="px-4 pt-4 pb-2 flex items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-medium text-[var(--muted)] leading-none mb-1 truncate">
+          <div className="text-[12px] font-medium text-[var(--muted)] leading-none mb-1 truncate">
             {nowISTHeader()} IST
           </div>
-          <h1 className="text-[20px] font-bold tracking-tight leading-none">{ROUTE_TITLES[route]}</h1>
+          <h1 className="text-[22px] font-bold tracking-tight leading-none">{ROUTE_TITLES[route]}</h1>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <button
@@ -301,15 +301,15 @@ export default function App() {
             title="Sync Google Health"
             aria-label="Sync"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin text-[var(--teal)]" : "text-[var(--muted)]"}`} />
+            <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin text-[var(--teal)]" : "text-[var(--muted)]"}`} />
           </button>
           <button
             onClick={() => setDark((v) => !v)}
-            className="w-8 h-8 rounded-full fh-card inline-flex items-center justify-center text-xs font-bold cursor-pointer leading-none"
+            className="w-8 h-8 rounded-full fh-card inline-flex items-center justify-center cursor-pointer text-[var(--muted)]"
             title="Toggle Dark/Light"
             aria-label="Theme"
           >
-            ◐
+            {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
           <button
             onClick={() => {
