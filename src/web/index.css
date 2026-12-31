@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #0b0e0d;
+  --card: #131817;
+  --card-2: #19211f;
+  --border: #25302d;
+  --text: #f1f5f4;
+  --muted: #93a39e;
+  --accent: #10b981;
+  --sky: #38bdf8;
+  --amber: #f59e0b;
+  --rose: #fb7185;
+  --purple: #a78bfa;
+}
+
+html.light {
+  --bg: #f8fafc;
+  --card: #ffffff;
+  --card-2: #f1f5f9;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --muted: #475569;
+  --accent: #059669;
+  --sky: #0284c7;
+  --amber: #d97706;
+  --rose: #e11d48;
+  --purple: #7c3aed;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+.coach-md table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.coach-md th, .coach-md td {
+  border-bottom: 1px solid var(--border);
+  padding: 5px 6px;
+  text-align: left;
+}
+.coach-md th {
+  color: var(--amber);
+  font-weight: 700;
+}

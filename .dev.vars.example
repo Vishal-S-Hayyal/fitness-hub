@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local development only. NEVER commit .dev.vars to Git!
+# In production, set these as encrypted Secrets in Cloudflare Worker Settings.
+GOOGLE_CLIENT_ID="your-google-oauth-client-id"
+GOOGLE_CLIENT_SECRET="your-google-oauth-client-secret"
+ALLOWED_EMAIL="you@example.com"
+GEMINI_API_KEY="your-gemini-api-key"
