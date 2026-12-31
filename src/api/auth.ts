@@ -106,9 +106,13 @@ export async function exchangeCodeForSession(
   }
 
   const allowed = getAllowedEmails(env);
-  if (allowed.length > 0 && !allowed.some((a) => timingSafeEqualStr(a, email))) {
+  if (allowed.length === 0) {
+    logJson("error", "oauth_missing_allowlist", {});
+    return { error: "Missing ALLOWED_EMAIL / ALLOWED_EMAILS secret in Worker settings.", status: 500 };
+  }
+  if (!allowed.some((a) => timingSafeEqualStr(a, email))) {
     logJson("warn", "oauth_unauthorized_email", { email });
-    return { error: `Unauthorized account (${email}). Check ALLOWED_EMAIL secret.`, status: 403 };
+    return { error: `Unauthorized account (${email}). Check ALLOWED_EMAIL / ALLOWED_EMAILS secret.`, status: 403 };
   }
 
   const existing = (await env.KV.get<StoredTokens>(TOKEN_KV_KEY, "json")) || null;

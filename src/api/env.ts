@@ -7,6 +7,7 @@ export interface Env {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   ALLOWED_EMAIL?: string;
+  ALLOWED_EMAILS?: string;
 }
 
 export const IST_OFFSET_MS = 5.5 * 3600 * 1000;
@@ -82,7 +83,7 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
 }
 
 export function getAllowedEmails(env: Env): string[] {
-  return (env.ALLOWED_EMAIL || "")
+  return `${env.ALLOWED_EMAIL || ""},${env.ALLOWED_EMAILS || ""}`
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
