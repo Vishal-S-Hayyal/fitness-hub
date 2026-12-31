@@ -2,6 +2,12 @@ import React, { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { apiFetch, fmtHoursMin } from "../lib/api";
 
+interface SleepStageSeg {
+  startTime: string;
+  endTime: string;
+  type: "AWAKE" | "LIGHT" | "DEEP" | "REM" | string;
+}
+
 interface SleepRow {
   id: string;
   date: string;
@@ -13,6 +19,66 @@ interface SleepRow {
   light_min: number;
   awake_min: number;
   efficiency_pct: number;
+  raw_json?: string | null;
+}
+
+const STAGE_COLOR: Record<string, string> = {
+  AWAKE: "#f59e0b",
+  REM: "#38bdf8",
+  LIGHT: "#10b981",
+  DEEP: "#6366f1"
+};
+
+function SleepHypnogram({ session }: { session: SleepRow }) {
+  let stages: SleepStageSeg[] = [];
+  if (session.raw_json) {
+    try {
+      const parsed = JSON.parse(session.raw_json) as { stages?: SleepStageSeg[]; sleep?: { stages?: SleepStageSeg[] } };
+      stages = parsed.stages || parsed.sleep?.stages || [];
+    } catch {
+      stages = [];
+    }
+  }
+  const sMs = Date.parse(session.start_time);
+  const eMs = Date.parse(session.end_time);
+  const totalMs = Math.max(1, eMs - sMs);
+  if (!stages.length) return null;
+
+  const fmtTime = (iso: string) => {
+    const d = new Date(iso);
+    return d.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
+  };
+
+  return (
+    <div className="space-y-2 pt-2 border-t border-[var(--border)]">
+      <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
+        <span>Bedtime {fmtTime(session.start_time)}</span>
+        <span className="font-semibold text-[var(--text)]">Hypnogram Timeline</span>
+        <span>Wake {fmtTime(session.end_time)}</span>
+      </div>
+      <div className="w-full h-10 rounded-lg overflow-hidden bg-[var(--card-2)] flex">
+        {stages.map((seg, i) => {
+          const dur = Math.max(0, Date.parse(seg.endTime) - Date.parse(seg.startTime));
+          const pct = (dur / totalMs) * 100;
+          if (pct <= 0) return null;
+          return (
+            <div
+              key={i}
+              style={{ width: `${pct}%`, backgroundColor: STAGE_COLOR[seg.type] || "#475569" }}
+              title={`${seg.type}: ${Math.round(dur / 60000)} min`}
+            />
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap gap-3 text-[10px] text-[var(--muted)]">
+        {Object.entries(STAGE_COLOR).map(([k, col]) => (
+          <span key={k} className="inline-flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: col }} /> {k}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export default function SleepPage({ refreshTick }: { refreshTick: number }) {
@@ -82,6 +148,7 @@ export default function SleepPage({ refreshTick }: { refreshTick: number }) {
               <div className="font-bold text-[var(--amber)]">{fmtHoursMin(latest.awake_min)}</div>
             </div>
           </div>
+          <SleepHypnogram session={latest} />
         </section>
       )}
 

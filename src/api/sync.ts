@@ -29,7 +29,9 @@ function getRollupValue(dp: Record<string, unknown>, fieldCandidates: string[]):
 }
 
 function getRollupDate(dp: Record<string, unknown>): string | null {
+  // Official Google Health API v4 dailyRollUp uses civilStartTime!
   return (
+    civilDateToYmd(dp.civilStartTime) ||
     civilDateToYmd(dp.windowStart) ||
     civilDateToYmd(dp.start) ||
     civilDateToYmd((dp.interval as Record<string, unknown>)?.start) ||
@@ -44,11 +46,57 @@ function getNutrientGrams(dp: Record<string, unknown>, targetNames: string[]): n
   for (const item of list) {
     const label = String(item.nutrient || "").toUpperCase();
     if (targetNames.includes(label)) {
-      const g = extractNumber(item, ["quantity.grams", "amount.grams", "grams", "value"]);
+      const g = extractNumber(item, ["quantity.grams", "quantity.gramsSum", "amount.grams", "grams", "value"]);
       if (g !== null) return g;
     }
   }
   return 0;
+}
+
+function parseSleepStages(sl: Record<string, unknown>): { deep: number; rem: number; light: number; awake: number; asleep: number } {
+  let deep = 0;
+  let rem = 0;
+  let light = 0;
+  let awake = 0;
+  const summary = (sl.summary as Record<string, unknown>) || {};
+  const stagesSummary = summary.stagesSummary;
+
+  // Official Google Health v4: stagesSummary is an ARRAY of { type, minutes, count }
+  if (Array.isArray(stagesSummary) && stagesSummary.length > 0) {
+    for (const s of stagesSummary as Array<Record<string, unknown>>) {
+      const t = String(s.type || "").toUpperCase();
+      const m = Number(s.minutes || 0);
+      if (t === "DEEP") deep += m;
+      else if (t === "REM") rem += m;
+      else if (t === "LIGHT") light += m;
+      else if (t === "AWAKE") awake += m;
+    }
+  } else if (Array.isArray(sl.stages) && sl.stages.length > 0) {
+    // Fallback: sum durations directly from sleep.stages[]
+    for (const s of sl.stages as Array<Record<string, unknown>>) {
+      const st = Date.parse(String(s.startTime || ""));
+      const en = Date.parse(String(s.endTime || ""));
+      if (Number.isNaN(st) || Number.isNaN(en) || en <= st) continue;
+      const m = (en - st) / 60_000;
+      const t = String(s.type || "").toUpperCase();
+      if (t === "DEEP") deep += m;
+      else if (t === "REM") rem += m;
+      else if (t === "LIGHT") light += m;
+      else if (t === "AWAKE") awake += m;
+    }
+  }
+
+  const asleepFromSummary = extractNumber(summary, ["minutesAsleep", "asleepMinutes"]);
+  const awakeFromSummary = extractNumber(summary, ["minutesAwake", "awakeMinutes"]);
+  const finalAwake = Math.round(awakeFromSummary ?? awake);
+  const finalAsleep = Math.round(asleepFromSummary ?? (deep + rem + light));
+  return {
+    deep: Math.round(deep),
+    rem: Math.round(rem),
+    light: Math.round(light),
+    awake: finalAwake,
+    asleep: finalAsleep
+  };
 }
 
 export interface SyncSummary {
@@ -68,6 +116,7 @@ export async function runIncrementalSync(
   const startedAt = new Date().toISOString();
   const istToday = getISTParts().dateStr;
   const startDate = shiftDateYmd(istToday, -Math.max(1, lookbackDays) + 1);
+  const endDateExclusive = shiftDateYmd(istToday, 1);
   const startIso = `${shiftDateYmd(startDate, -1)}T00:00:00.000Z`;
   const endIso = new Date().toISOString();
   const errors: string[] = [];
@@ -86,8 +135,7 @@ export async function runIncrementalSync(
   const touchedDates = new Set<string>();
   const nowIso = new Date().toISOString();
 
-  // Keep subrequest count safely under Cloudflare Workers Free limit (50 subrequests/run)!
-  // 1) Daily activity rollups (in parallel)
+  // 1) Daily activity rollups (exact official Google Health v4 schemas)
   const [stepsRes, distRes, activeMinRes, zoneMinRes, activeBurnRes, totalCalRes] = await Promise.all([
     fetchDailyRollupChunked(accessToken, "steps", startDate, istToday),
     fetchDailyRollupChunked(accessToken, "distance", startDate, istToday),
@@ -112,30 +160,53 @@ export async function runIncrementalSync(
 
   for (const dp of stepsRes.rollupDataPoints) {
     const d = getRollupDate(dp);
-    if (d) ensureAct(d).steps = Math.round(getRollupValue(dp, ["steps.countSum", "count", "sum", "value"]));
+    if (d) ensureAct(d).steps = Math.round(getRollupValue(dp, ["steps.countSum", "countSum", "count", "value"]));
   }
   for (const dp of distRes.rollupDataPoints) {
     const d = getRollupDate(dp);
     if (d) {
-      const m = getRollupValue(dp, ["distance.millimetersSum", "distance.metersSum", "meters", "value"]);
-      ensureAct(d).distanceKm = Number((m > 100000 ? m / 1_000_000 : m / 1000).toFixed(2));
+      const mm = extractNumber(dp, ["distance.millimetersSum", "millimetersSum"]);
+      if (mm !== null) {
+        ensureAct(d).distanceKm = Number((mm / 1_000_000).toFixed(2));
+      } else {
+        const m = getRollupValue(dp, ["distance.metersSum", "meters", "value"]);
+        ensureAct(d).distanceKm = Number((m / 1000).toFixed(2));
+      }
     }
   }
   for (const dp of activeMinRes.rollupDataPoints) {
     const d = getRollupDate(dp);
-    if (d) ensureAct(d).activeMin = Math.round(getRollupValue(dp, ["activeMinutes.activeMinutesSum", "minutes", "value"]));
+    if (!d) continue;
+    const am = (dp.activeMinutes as Record<string, unknown>) || dp;
+    const levels = am.activeMinutesRollupByActivityLevel;
+    if (Array.isArray(levels)) {
+      let total = 0;
+      for (const lv of levels as Array<Record<string, unknown>>) {
+        total += Number(lv.activeMinutesSum || 0);
+      }
+      ensureAct(d).activeMin = Math.round(total);
+    } else {
+      ensureAct(d).activeMin = Math.round(getRollupValue(dp, ["activeMinutes.activeMinutesSum", "minutes", "value"]));
+    }
   }
   for (const dp of zoneMinRes.rollupDataPoints) {
     const d = getRollupDate(dp);
-    if (d) ensureAct(d).zoneMin = Math.round(getRollupValue(dp, ["activeZoneMinutes.activeZoneMinutesSum", "minutes", "value"]));
+    if (!d) continue;
+    // Official v4: sumInFatBurnHeartZone + sumInCardioHeartZone + sumInPeakHeartZone
+    const azm = (dp.activeZoneMinutes as Record<string, unknown>) || dp;
+    const fatBurn = Number(azm.sumInFatBurnHeartZone || 0);
+    const cardio = Number(azm.sumInCardioHeartZone || 0);
+    const peak = Number(azm.sumInPeakHeartZone || 0);
+    const sum = fatBurn + cardio + peak;
+    ensureAct(d).zoneMin = Math.round(sum > 0 ? sum : getRollupValue(dp, ["activeZoneMinutes.activeZoneMinutesSum", "minutes", "value"]));
   }
   for (const dp of activeBurnRes.rollupDataPoints) {
     const d = getRollupDate(dp);
-    if (d) ensureAct(d).activeBurn = Math.round(getRollupValue(dp, ["activeEnergyBurned.kcalSum", "energyKcal", "kcal", "value"]));
+    if (d) ensureAct(d).activeBurn = Math.round(getRollupValue(dp, ["activeEnergyBurned.kcalSum", "kcalSum", "energyKcal", "value"]));
   }
   for (const dp of totalCalRes.rollupDataPoints) {
     const d = getRollupDate(dp);
-    if (d) ensureAct(d).totalCal = Math.round(getRollupValue(dp, ["totalCalories.kcalSum", "energyKcal", "kcal", "value"]));
+    if (d) ensureAct(d).totalCal = Math.round(getRollupValue(dp, ["totalCalories.kcalSum", "kcalSum", "energyKcal", "value"]));
   }
 
   for (const [date, v] of actMap.entries()) {
@@ -155,12 +226,16 @@ export async function runIncrementalSync(
   }
 
   // 2) Reconcile sleep, workouts, nutrition, hydration, vitals
+  // Verified filters:
+  // - sleep: sleep.interval.end_time (physical)
+  // - exercise: exercise.interval.civil_start_time (civil date only!)
+  // - nutrition-log / hydration-log: no filter (newest first pageSize=100 avoids INVALID_DATA_POINT_FILTER_DATA_TYPE_MEMBER)
   const [sleepRes, exerciseRes, nutRes, hydRes, rhrRes, hrvRes, spo2Res, respRes, vo2Res, tempRes, wtRes, bfRes] =
     await Promise.all([
       fetchReconcilePaginated(accessToken, "sleep", `sleep.interval.end_time >= "${startIso}" AND sleep.interval.end_time < "${endIso}"`, 25, 2),
-      fetchReconcilePaginated(accessToken, "exercise", `exercise.interval.end_time >= "${startIso}" AND exercise.interval.end_time < "${endIso}"`, 25, 2),
-      fetchReconcilePaginated(accessToken, "nutrition-log", `nutrition_log.interval.start_time >= "${startIso}" AND nutrition_log.interval.start_time < "${endIso}"`, 100, 1),
-      fetchReconcilePaginated(accessToken, "hydration-log", `hydration_log.interval.start_time >= "${startIso}" AND hydration_log.interval.start_time < "${endIso}"`, 100, 1),
+      fetchReconcilePaginated(accessToken, "exercise", `exercise.interval.civil_start_time >= "${startDate}" AND exercise.interval.civil_start_time < "${endDateExclusive}"`, 25, 2),
+      fetchReconcilePaginated(accessToken, "nutrition-log", undefined, 100, 1),
+      fetchReconcilePaginated(accessToken, "hydration-log", undefined, 100, 1),
       fetchReconcilePaginated(accessToken, "daily-resting-heart-rate", undefined, 30, 1),
       fetchReconcilePaginated(accessToken, "daily-heart-rate-variability", undefined, 30, 1),
       fetchReconcilePaginated(accessToken, "daily-oxygen-saturation", undefined, 30, 1),
@@ -171,35 +246,60 @@ export async function runIncrementalSync(
       fetchReconcilePaginated(accessToken, "body-fat", undefined, 20, 1)
     ]);
 
+  // Log lightweight key shapes (zero personal values!) for quick remote debugging
+  logJson("info", "sync_shapes", {
+    stepsLen: stepsRes.rollupDataPoints.length,
+    distLen: distRes.rollupDataPoints.length,
+    zoneLen: zoneMinRes.rollupDataPoints.length,
+    activeBurnLen: activeBurnRes.rollupDataPoints.length,
+    totalCalLen: totalCalRes.rollupDataPoints.length,
+    sleepLen: sleepRes.dataPoints.length,
+    exerciseLen: exerciseRes.dataPoints.length,
+    nutLen: nutRes.dataPoints.length,
+    hydLen: hydRes.dataPoints.length,
+    rhrLen: rhrRes.dataPoints.length,
+    rhrKeys: rhrRes.dataPoints[0] ? Object.keys((rhrRes.dataPoints[0].dailyRestingHeartRate as Record<string, unknown>) || rhrRes.dataPoints[0]) : [],
+    hrvLen: hrvRes.dataPoints.length,
+    hrvKeys: hrvRes.dataPoints[0] ? Object.keys((hrvRes.dataPoints[0].dailyHeartRateVariability as Record<string, unknown>) || hrvRes.dataPoints[0]) : [],
+    spo2Len: spo2Res.dataPoints.length,
+    spo2Keys: spo2Res.dataPoints[0] ? Object.keys((spo2Res.dataPoints[0].dailyOxygenSaturation as Record<string, unknown>) || spo2Res.dataPoints[0]) : [],
+    respLen: respRes.dataPoints.length,
+    vo2Len: vo2Res.dataPoints.length
+  });
+
   for (const r of [sleepRes, exerciseRes, nutRes, hydRes, rhrRes, hrvRes, spo2Res, respRes, vo2Res, tempRes, wtRes, bfRes]) {
     if (r.error) errors.push(`${r.error.endpoint} [${r.error.status}]`);
   }
 
-  // Sleep sessions
+  // Sleep sessions (uses dataPointName + stagesSummary array!)
   for (const dp of sleepRes.dataPoints) {
     const sl = (dp.sleep as Record<string, unknown>) || dp;
     const interval = (sl.interval as Record<string, unknown>) || {};
     const startTime = String(interval.startTime || dp.startTime || "");
     const endTime = String(interval.endTime || dp.endTime || "");
     if (!startTime || !endTime) continue;
-    const id = String(dp.name || dp.id || `sleep_${startTime}`);
+    const id = String(dp.dataPointName || dp.name || dp.id || `sleep_${startTime}`);
     const date = isoToIstDate(endTime);
     touchedDates.add(date);
-    const summary = (sl.summary as Record<string, unknown>) || {};
-    const deepMin = Math.round(extractNumber(summary, ["stagesSummary.deepMinutes", "deepMinutes"]) ?? 0);
-    const remMin = Math.round(extractNumber(summary, ["stagesSummary.remMinutes", "remMinutes"]) ?? 0);
-    const lightMin = Math.round(extractNumber(summary, ["stagesSummary.lightMinutes", "lightMinutes"]) ?? 0);
-    const awakeMin = Math.round(extractNumber(summary, ["stagesSummary.awakeMinutes", "awakeMinutes"]) ?? 0);
+    const stages = parseSleepStages(sl);
     const rawDur = Math.round((Date.parse(endTime) - Date.parse(startTime)) / 60_000);
-    const durationMin = Math.round(extractNumber(summary, ["minutesAsleep", "asleepMinutes"]) ?? (deepMin + remMin + lightMin || Math.max(0, rawDur - awakeMin)));
+    const durationMin = stages.asleep > 0 ? stages.asleep : Math.max(0, rawDur - stages.awake);
     const efficiency = rawDur > 0 ? Number(((durationMin / rawDur) * 100).toFixed(1)) : 0;
+    const meta = (sl.metadata as Record<string, unknown>) || {};
     await env.DB.prepare(
       `INSERT INTO sleep_sessions (id, date, start_time, end_time, duration_min, deep_min, rem_min, light_min, awake_min, efficiency_pct, is_main_sleep, raw_json, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          duration_min=excluded.duration_min, deep_min=excluded.deep_min, rem_min=excluded.rem_min,
-         light_min=excluded.light_min, awake_min=excluded.awake_min, efficiency_pct=excluded.efficiency_pct, updated_at=excluded.updated_at`
-    ).bind(id, date, startTime, endTime, durationMin, deepMin, remMin, lightMin, awakeMin, efficiency, sl.mainSleep === false ? 0 : 1, JSON.stringify(dp).slice(0, 4000), nowIso).run();
+         light_min=excluded.light_min, awake_min=excluded.awake_min, efficiency_pct=excluded.efficiency_pct,
+         raw_json=excluded.raw_json, updated_at=excluded.updated_at`
+    ).bind(
+      id, date, startTime, endTime, durationMin,
+      stages.deep, stages.rem, stages.light, stages.awake, efficiency,
+      meta.mainSleep === false || sl.mainSleep === false ? 0 : 1,
+      JSON.stringify({ stages: sl.stages || [], summary: sl.summary || {} }).slice(0, 16000),
+      nowIso
+    ).run();
     rowsUpserted += 1;
   }
 
@@ -210,12 +310,12 @@ export async function runIncrementalSync(
     const startTime = String(interval.startTime || "");
     const endTime = String(interval.endTime || "");
     if (!startTime || !endTime) continue;
-    const id = String(dp.name || dp.id || `ex_${startTime}`);
+    const id = String(dp.dataPointName || dp.name || dp.id || `ex_${startTime}`);
     const date = isoToIstDate(startTime);
     touchedDates.add(date);
     const durMin = Math.max(1, Math.round((Date.parse(endTime) - Date.parse(startTime)) / 60_000));
-    const activeKcal = Math.round(extractNumber(ex, ["metricsSummary.activeEnergyBurned.kcal", "energyBurned.kcal", "caloriesKcal"]) ?? 0);
-    const avgHr = extractNumber(ex, ["metricsSummary.averageHeartRate.beatsPerMinute", "averageHeartRateBpm"]);
+    const activeKcal = Math.round(extractNumber(ex, ["metricsSummary.caloriesKcal", "metricsSummary.activeEnergyBurned.kcal", "energyBurned.kcal", "caloriesKcal"]) ?? 0);
+    const avgHr = extractNumber(ex, ["metricsSummary.averageHeartRateBpm", "metricsSummary.averageHeartRate.beatsPerMinute", "averageHeartRateBpm"]);
     const hasGps = ex.route || ex.hasGps ? 1 : 0;
     await env.DB.prepare(
       `INSERT INTO workouts (id, date, name, exercise_type, start_time, end_time, duration_min, active_kcal, avg_hr, has_gps, notes, raw_json, updated_at)
@@ -228,21 +328,22 @@ export async function runIncrementalSync(
       String(ex.exerciseType || "WORKOUT"),
       startTime, endTime, durMin, activeKcal, avgHr ? Math.round(avgHr) : null, hasGps,
       ex.notes ? String(ex.notes) : null,
-      JSON.stringify(dp).slice(0, 4000),
+      JSON.stringify(ex).slice(0, 4000),
       nowIso
     ).run();
     rowsUpserted += 1;
   }
 
-  // Nutrition logs (syncs Google Health records while keeping fiber_g if already recorded locally)
+  // Nutrition logs
   for (const dp of nutRes.dataPoints) {
     const nl = (dp.nutritionLog as Record<string, unknown>) || dp;
     const interval = (nl.interval as Record<string, unknown>) || {};
     const startTime = String(interval.startTime || "");
     const endTime = String(interval.endTime || startTime);
     if (!startTime) continue;
-    const id = String(dp.name || dp.id || `nut_${startTime}`);
     const date = isoToIstDate(startTime);
+    if (date < startDate) continue;
+    const id = String(dp.dataPointName || dp.name || dp.id || `nut_${startTime}`);
     touchedDates.add(date);
     const kcal = Math.round(extractNumber(nl, ["energy.kcal", "calories.kcal", "calories"]) ?? 0);
     const carbs = extractNumber(nl, ["totalCarbohydrate.grams", "carbsGrams"]) ?? 0;
@@ -264,15 +365,16 @@ export async function runIncrementalSync(
     rowsUpserted += 1;
   }
 
-  // Hydration logs (handles both volume.milliliters and volume.liters / amountConsumed!)
+  // Hydration logs
   for (const dp of hydRes.dataPoints) {
     const hl = (dp.hydrationLog as Record<string, unknown>) || dp;
     const interval = (hl.interval as Record<string, unknown>) || {};
     const startTime = String(interval.startTime || "");
     const endTime = String(interval.endTime || startTime);
     if (!startTime) continue;
-    const id = String(dp.name || dp.id || `hyd_${startTime}`);
     const date = isoToIstDate(startTime);
+    if (date < startDate) continue;
+    const id = String(dp.dataPointName || dp.name || dp.id || `hyd_${startTime}`);
     touchedDates.add(date);
     const mlDirect = extractNumber(hl, ["volume.milliliters", "amountConsumed.milliliters", "milliliters"]);
     const liters = extractNumber(hl, ["volume.liters", "amountConsumed.liters"]);
@@ -286,7 +388,7 @@ export async function runIncrementalSync(
     rowsUpserted += 1;
   }
 
-  // Daily vitals merge map
+  // Daily vitals merge map (robust date & value extraction for v4)
   const vitMap = new Map<string, { rhr?: number; hrv?: number; spo2?: number; resp?: number; vo2?: number; temp?: number }>();
   const ensureVit = (d: string) => {
     touchedDates.add(d);
@@ -295,8 +397,17 @@ export async function runIncrementalSync(
   };
   const dpDate = (dp: Record<string, unknown>, innerKey: string) => {
     const inner = (dp[innerKey] as Record<string, unknown>) || dp;
+    const rawDate = inner.date;
+    if (typeof rawDate === "string") return rawDate.slice(0, 10);
+    if (rawDate && typeof rawDate === "object") {
+      const r = rawDate as { year?: number; month?: number; day?: number };
+      if (r.year && r.month && r.day) {
+        return `${String(r.year).padStart(4, "0")}-${String(r.month).padStart(2, "0")}-${String(r.day).padStart(2, "0")}`;
+      }
+    }
     return (
       civilDateToYmd(inner.date) ||
+      civilDateToYmd(inner.civilTime) ||
       (typeof (inner.sampleTime as Record<string, unknown>)?.physicalTime === "string"
         ? isoToIstDate(String((inner.sampleTime as Record<string, unknown>).physicalTime))
         : null) ||
@@ -314,27 +425,33 @@ export async function runIncrementalSync(
   }
   for (const dp of hrvRes.dataPoints) {
     const d = dpDate(dp, "dailyHeartRateVariability");
-    const v = extractNumber(dp, ["dailyHeartRateVariability.rootMeanSquareOfSuccessiveDifferencesMilliseconds", "dailyHeartRateVariability.averageHeartRateVariabilityMilliseconds", "rmssd", "value"]);
+    const v = extractNumber(dp, [
+      "dailyHeartRateVariability.averageHeartRateVariabilityMilliseconds",
+      "dailyHeartRateVariability.rootMeanSquareOfSuccessiveDifferencesMilliseconds",
+      "dailyHeartRateVariability.rmssdMillis",
+      "rmssd",
+      "value"
+    ]);
     if (d && v) ensureVit(d).hrv = Number(v.toFixed(1));
   }
   for (const dp of spo2Res.dataPoints) {
     const d = dpDate(dp, "dailyOxygenSaturation");
-    const v = extractNumber(dp, ["dailyOxygenSaturation.averagePercentage", "percentage", "value"]);
+    const v = extractNumber(dp, ["dailyOxygenSaturation.averagePercentage", "dailyOxygenSaturation.oxygenSaturationPercentage", "averagePercentage", "percentage"]);
     if (d && v) ensureVit(d).spo2 = Number(v.toFixed(1));
   }
   for (const dp of respRes.dataPoints) {
     const d = dpDate(dp, "dailyRespiratoryRate");
-    const v = extractNumber(dp, ["dailyRespiratoryRate.breathsPerMinute", "breathsPerMinute", "value"]);
+    const v = extractNumber(dp, ["dailyRespiratoryRate.breathsPerMinute", "dailyRespiratoryRate.averageBreathsPerMinute", "breathsPerMinute"]);
     if (d && v) ensureVit(d).resp = Number(v.toFixed(1));
   }
   for (const dp of vo2Res.dataPoints) {
     const d = dpDate(dp, "dailyVo2Max");
-    const v = extractNumber(dp, ["dailyVo2Max.vo2Max", "vo2Max", "value"]);
+    const v = extractNumber(dp, ["dailyVo2Max.vo2Max", "dailyVo2Max.cardioFitnessScore", "vo2Max"]);
     if (d && v) ensureVit(d).vo2 = Number(v.toFixed(1));
   }
   for (const dp of tempRes.dataPoints) {
     const d = dpDate(dp, "dailySleepTemperatureDerivations");
-    const v = extractNumber(dp, ["dailySleepTemperatureDerivations.nightlyTemperatureCelsius", "deltaCelsius", "value"]);
+    const v = extractNumber(dp, ["dailySleepTemperatureDerivations.nightlyTemperatureCelsius", "dailySleepTemperatureDerivations.temperatureCelsius", "deltaCelsius"]);
     if (d && v !== null) ensureVit(d).temp = Number(v.toFixed(2));
   }
 
@@ -360,7 +477,7 @@ export async function runIncrementalSync(
     const t = String((w.sampleTime as Record<string, unknown>)?.physicalTime || dp.updateTime || "");
     const grams = extractNumber(w, ["weightGrams", "grams"]);
     if (!t || !grams) continue;
-    const id = String(dp.name || dp.id || `wt_${t}`);
+    const id = String(dp.dataPointName || dp.name || dp.id || `wt_${t}`);
     await env.DB.prepare(
       `INSERT INTO body_metrics (id, date, sample_time, weight_kg, source, updated_at)
        VALUES (?, ?, ?, ?, 'google_sync', ?)
@@ -373,7 +490,7 @@ export async function runIncrementalSync(
     const t = String((bf.sampleTime as Record<string, unknown>)?.physicalTime || dp.updateTime || "");
     const pct = extractNumber(bf, ["percentage"]);
     if (!t || !pct) continue;
-    const id = String(dp.name || dp.id || `bf_${t}`);
+    const id = String(dp.dataPointName || dp.name || dp.id || `bf_${t}`);
     await env.DB.prepare(
       `INSERT INTO body_metrics (id, date, sample_time, body_fat_pct, source, updated_at)
        VALUES (?, ?, ?, ?, 'google_sync', ?)
@@ -382,11 +499,9 @@ export async function runIncrementalSync(
     rowsUpserted += 1;
   }
 
-  // Recompute Shadow Mode scores for all touched dates + today
   touchedDates.add(istToday);
   await recomputeCustomScores(env, [...touchedDates]);
 
-  // Update sync_state watermark & sync_runs audit log
   const status: SyncSummary["status"] = errors.length === 0 ? "ok" : rowsUpserted > 0 ? "partial" : "error";
   const finishedAt = new Date().toISOString();
   await env.DB.prepare(
