@@ -1,31 +1,71 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #0b0e0d;
-  --card: #131817;
-  --card-2: #19211f;
-  --border: #25302d;
-  --text: #f1f5f4;
-  --muted: #93a39e;
-  --accent: #10b981;
-  --sky: #38bdf8;
-  --amber: #f59e0b;
-  --rose: #fb7185;
-  --purple: #a78bfa;
-}
-
-html.light {
-  --bg: #f8fafc;
+  --page-bg: #e7eef3;
+  --bg: #f5f8fa;
+  --surface: #ffffff;
+  --surface-2: #eef3f6;
   --card: #ffffff;
-  --card-2: #f1f5f9;
-  --border: #e2e8f0;
+  --card-2: #eef3f6;
+  --border: #dfe7ed;
   --text: #0f172a;
-  --muted: #475569;
-  --accent: #059669;
+  --muted: #5f7080;
+  --accent: #0d9488;
+  --teal: #0d9488;
+  --teal-soft: #ccfbf1;
+  --teal-tint: #eefaf8;
+  --cyan: #0891b2;
   --sky: #0284c7;
+  --indigo: #4f46e5;
+  --orange: #e05d2f;
+  --coral: #e05d2f;
+  --green: #059669;
   --amber: #d97706;
   --rose: #e11d48;
+  --violet: #7c3aed;
   --purple: #7c3aed;
+  --deep: #0f766e;
+  --rem: #0891b2;
+  --light: #2dd4bf;
+  --awake: #f59e0b;
+  --card-shadow: 0 5px 18px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  --well-bg: radial-gradient(circle at 35% 24%, #fbfdff 0%, #e1eaf1 100%);
+  --well-shadow: inset 3px 4px 10px rgba(15, 23, 42, 0.12), inset -3px -3px 9px rgba(255, 255, 255, 0.94);
+  --empty-icon: rgba(15, 23, 42, 0.19);
+}
+
+html.dark {
+  --page-bg: #040707;
+  --bg: #0a0e0d;
+  --surface: #121918;
+  --surface-2: #1a2422;
+  --card: #121918;
+  --card-2: #1a2422;
+  --border: #24312e;
+  --text: #f3f7f6;
+  --muted: #8ea39d;
+  --accent: #2dd4bf;
+  --teal: #2dd4bf;
+  --teal-soft: #0f3632;
+  --teal-tint: #0e2220;
+  --cyan: #22d3ee;
+  --sky: #38bdf8;
+  --indigo: #818cf8;
+  --orange: #fb923c;
+  --coral: #fb7185;
+  --green: #34d399;
+  --amber: #fbbf24;
+  --rose: #fb7185;
+  --violet: #a78bfa;
+  --purple: #a78bfa;
+  --deep: #14b8a6;
+  --rem: #38bdf8;
+  --light: #0f766e;
+  --awake: #fbbf24;
+  --card-shadow: 0 10px 26px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --well-bg: radial-gradient(circle at 35% 24%, #1e2a28 0%, #0d1312 100%);
+  --well-shadow: inset 4px 5px 12px rgba(0, 0, 0, 0.72), inset -2px -2px 6px rgba(255, 255, 255, 0.05);
+  --empty-icon: rgba(255, 255, 255, 0.22);
 }
 
 * {
@@ -33,16 +73,146 @@ html.light {
   -webkit-tap-highlight-color: transparent;
 }
 
-body {
+/* Android scroll safety: NEVER set overflow-x: hidden or overscroll-behavior-y: none on html/body */
+html, body {
   margin: 0;
+  padding: 0;
+  background: var(--page-bg);
+  color: var(--text);
+  font-family: "Google Sans", "Google Sans Text", Roboto, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.shell {
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-color: var(--border);
+  overflow-x: clip;
+}
+
+.fh-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow);
+}
+
+.fh-soft {
+  background: var(--surface-2);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+button {
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+button:active {
+  transform: scale(0.96);
+}
+
+/* Solid Rising-Fill 3D Icon Orbs */
+.orb-shell {
+  width: 96px;
+  height: 96px;
+  border-radius: 9999px;
+  position: relative;
+  overflow: hidden;
+  background: var(--well-bg);
+  border: 1px solid var(--border);
+  -webkit-mask-image: -webkit-radial-gradient(white, black);
+}
+.icon-layer {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 96px;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.orb-shine {
+  background: radial-gradient(circle at 30% 20%, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0.07) 28%, rgba(255,255,255,0) 58%);
+  pointer-events: none;
+}
+.orb-rim {
+  box-shadow: inset 0 2px 3px rgba(255,255,255,0.34), inset 0 -5px 12px rgba(0,0,0,0.20);
+  pointer-events: none;
+}
+.over-halo {
+  box-shadow: 0 0 0 3px rgba(225,29,72,0.4), 0 12px 26px rgba(225,29,72,0.36), var(--well-shadow) !important;
+}
+
+/* Frosted Floating Bottom Nav */
+.nav-pill {
+  background: rgba(255, 255, 255, 0.84);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+}
+html.dark .nav-pill {
+  background: rgba(18, 25, 24, 0.86);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+}
+.fh-bottom-nav {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  width: 100%;
+  max-width: 28rem;
+  transform: translate3d(-50%, 0, 0);
+  padding: 8px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
+  z-index: 30;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  will-change: transform, opacity;
+}
+.fh-bottom-nav.nav-hide {
+  transform: translate3d(-50%, calc(100% + 18px), 0);
+  opacity: 0;
+}
+
+/* Shrink & Minimize V Profile Popover anchored to V badge */
+.fh-v-popover {
+  transform: translate3d(-50%, 0, 0) scale(1);
+  opacity: 1;
+  transform-origin: calc(100% - 28px) -22px;
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  will-change: transform, opacity;
+}
+.fh-v-popover.v-closed {
+  transform: translate3d(-50%, -22px, 0) scale(0.08);
+  opacity: 0;
+  transition: transform 0.34s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.16s ease 0.16s;
+  pointer-events: none !important;
+}
+.fh-v-popover.v-closed .fh-v-popover-inner {
+  pointer-events: none !important;
+}
+
+/* Smooth CSS grid-row accordions */
+.acc-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition: grid-template-rows 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+}
+.acc-wrap.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+.acc-inner {
+  overflow: hidden;
+  min-height: 0;
+}
 
 .coach-md table {
   width: 100%;

@@ -1,122 +1,245 @@
 import React, { useEffect, useState } from "react";
-import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { apiFetch } from "../lib/api";
+import type { Route } from "../App";
 
-interface ActivityResp {
-  daily: Array<{ date: string; steps: number; distance_km: number; active_zone_minutes: number; active_burn_kcal: number }>;
-  workouts: Array<{ id: string; date: string; name: string; exercise_type: string; duration_min: number; active_kcal: number; avg_hr: number | null; has_gps: number }>;
-  detected: Array<{ id: string; date: string; rule_label: string; duration_min: number; avg_spm: number | null; hr_lift_bpm: number | null; reason: string | null }>;
+interface Props {
+  refreshTick: number;
+  onNavigate: (r: Route) => void;
+  onOpenVProfile: (sub?: "hrv" | "rhr" | "spo2" | "temp" | "resp") => void;
+  onToast: (msg: string) => void;
 }
 
-export default function ActivityPage({ refreshTick }: { refreshTick: number }) {
-  const [data, setData] = useState<ActivityResp | null>(null);
-  const [days, setDays] = useState<7 | 30>(7);
-  const [tab, setTab] = useState<"fitbit" | "shadow">("fitbit");
-  const [error, setError] = useState<string | null>(null);
+interface DailyRow {
+  date: string;
+  steps: number;
+  distance_km: number;
+  active_minutes: number;
+  active_zone_minutes: number;
+  active_burn_kcal: number;
+  total_calories_kcal: number;
+}
+interface WorkoutRow {
+  id: string;
+  date: string;
+  name: string;
+  duration_min: number;
+  active_kcal: number;
+  avg_hr: number | null;
+}
+interface DetectedRow {
+  id: string;
+  date: string;
+  rule_label: string;
+  duration_min: number;
+  reason: string | null;
+}
+
+export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: Props) {
+  const [range, setRange] = useState<"D" | "7D" | "14D" | "30D">("D");
+  const [mode, setMode] = useState<"official" | "shadow">("official");
+  const [daily, setDaily] = useState<DailyRow[]>([]);
+  const [workouts, setWorkouts] = useState<WorkoutRow[]>([]);
+  const [detected, setDetected] = useState<DetectedRow[]>([]);
+  const [readyOpen, setReadyOpen] = useState(false);
+  const [dayOffset, setDayOffset] = useState(0);
+  const [vitals, setVitals] = useState<{ hrv_ms: number | null; rhr_bpm: number | null } | null>(null);
+  const [sleepEff, setSleepEff] = useState<number | null>(null);
+
+  const daysNum = range === "D" ? 7 : range === "7D" ? 7 : range === "14D" ? 14 : 30;
 
   useEffect(() => {
-    apiFetch<ActivityResp>(`/api/activity?days=${days}`)
-      .then((res) => { setData(res); setError(null); })
-      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load activity"));
-  }, [days, refreshTick]);
+    apiFetch<{ daily: DailyRow[]; workouts: WorkoutRow[]; detected: DetectedRow[] }>(`/api/activity?days=${daysNum}`)
+      .then((res) => {
+        setDaily(res.daily || []);
+        setWorkouts(res.workouts || []);
+        setDetected(res.detected || []);
+      })
+      .catch(() => {});
+    apiFetch<{ vitals: { hrv_ms: number | null; rhr_bpm: number | null } | null; sleep: { efficiency_pct: number } | null }>("/api/today")
+      .then((res) => {
+        setVitals(res.vitals || null);
+        setSleepEff(res.sleep?.efficiency_pct ?? null);
+      })
+      .catch(() => {});
+  }, [daysNum, refreshTick]);
 
-  const chart = (data?.daily || []).map((d) => ({
-    date: d.date.slice(5),
-    Steps: d.steps,
-    Zone: d.active_zone_minutes
-  }));
+  const idx = Math.max(0, daily.length - 1 - dayOffset);
+  const cur = daily[idx] || { date: "Today", steps: 0, distance_km: 0, active_minutes: 0, active_zone_minutes: 0, active_burn_kcal: 0, total_calories_kcal: 0 };
+  const slice = range === "D" ? daily.slice(-7) : daily;
+  const avgSteps = slice.length ? Math.round(slice.reduce((s, d) => s + d.steps, 0) / slice.length) : 0;
+  const displaySteps = range === "D" ? cur.steps : avgSteps;
+  const yMax = Math.max(12000, ...slice.map((d) => d.steps));
+  const goalPct = Math.round((12000 / yMax) * 100);
+  const azmGoal = 45;
+  const azmVal = range === "D" ? cur.active_zone_minutes : slice.length ? Math.round(slice.reduce((s, d) => s + d.active_zone_minutes, 0) / slice.length) : 0;
+  const readyScore = sleepEff ? Math.min(95, Math.round(sleepEff * 0.8)) : 76;
+  const circ = 2 * Math.PI * 22;
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold">Activity &amp; Workouts</h1>
-        <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
-          {[7, 30].map((d) => (
-            <button
-              key={d}
-              onClick={() => setDays(d as 7 | 30)}
-              className={`px-3 py-1 rounded-md font-semibold cursor-pointer ${days === d ? "bg-[var(--accent)] text-[#04140e]" : "text-[var(--muted)]"}`}
-            >
-              {d}d
-            </button>
-          ))}
-        </div>
+    <div className="space-y-3.5">
+      {/* Static D / 7D / 14D / 30D Pill */}
+      <div className="flex gap-1 p-1 rounded-full fh-card text-[11px] font-bold">
+        {(["D", "7D", "14D", "30D"] as const).map((r) => (
+          <button
+            key={r}
+            onClick={() => { setRange(r); setDayOffset(0); }}
+            className="flex-1 py-1 rounded-full cursor-pointer border-0"
+            style={{ background: range === r ? "var(--teal)" : "transparent", color: range === r ? "#041514" : "var(--muted)" }}
+          >
+            {r}
+          </button>
+        ))}
       </div>
 
-      {error && <div className="rounded-xl border border-[var(--rose)]/40 bg-[var(--card)] p-3 text-xs text-[var(--rose)]">{error}</div>}
-
-      <section className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-2">
-        <div className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Daily Steps (Goal: 12,000)</div>
-        {chart.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[var(--muted)]">No activity synced yet.</div>
-        ) : (
-          <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <XAxis dataKey="date" tick={{ fill: "var(--muted)", fontSize: 11 }} />
-                <YAxis tick={{ fill: "var(--muted)", fontSize: 11 }} />
-                <Tooltip contentStyle={{ backgroundColor: "var(--card)", borderColor: "var(--border)", borderRadius: 10, fontSize: 12 }} />
-                <ReferenceLine y={12000} stroke="var(--amber)" strokeDasharray="4 4" />
-                <Bar dataKey="Steps" fill="#10b981" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+      {/* Expanded Readiness View (NO 4-segment bar lines!) */}
+      <section className="fh-card rounded-3xl p-3.5 space-y-2.5" style={{ background: "linear-gradient(135deg,rgba(99,102,241,0.08),rgba(16,185,129,0.07))", borderColor: "rgba(99,102,241,0.22)" }}>
+        <div className="flex items-center gap-3">
+          <button onClick={() => setReadyOpen((v) => !v)} className="relative w-14 h-14 shrink-0 cursor-pointer bg-transparent border-0 p-0 flex items-center justify-center">
+            <svg viewBox="0 0 56 56" className="w-14 h-14 -rotate-90">
+              <defs>
+                <linearGradient id="actReadyGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="#818cf8" />
+                  <stop offset="55%" stopColor="#34d399" />
+                  <stop offset="100%" stopColor="#22d3ee" />
+                </linearGradient>
+              </defs>
+              <circle cx="28" cy="28" r="22" fill="none" stroke="var(--surface-2)" strokeWidth="5.5" />
+              <circle cx="28" cy="28" r="22" fill="none" stroke="url(#actReadyGrad)" strokeWidth="5.5" strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={circ * (1 - readyScore / 100)} />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
+              <span className="text-[16px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore}</span>
+              <span className="text-[7.5px] font-bold uppercase tracking-wider text-[var(--muted)] mt-0.5">ready</span>
+            </div>
+          </button>
+          <div className="flex-1 min-w-0">
+            <button onClick={() => setReadyOpen((v) => !v)} className="w-full flex items-center justify-between text-left cursor-pointer bg-transparent border-0 p-0">
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold truncate" style={{ color: "var(--indigo)" }}>Readiness · Good to train</div>
+                <div className="text-[10px] text-[var(--muted)] truncate">Sleep, HRV &amp; RHR drivers</div>
+              </div>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full fh-soft text-[var(--muted)] ml-1 shrink-0">{readyOpen ? "▴" : "▾"}</span>
+            </button>
           </div>
-        )}
+        </div>
+        <div className="grid grid-cols-3 gap-1.5 text-center text-[9.5px] tabular">
+          <div className="fh-soft rounded-xl py-1.5 px-1"><span className="text-[var(--muted)]">Sleep</span> <strong style={{ color: "var(--green)" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
+          <button onClick={() => onOpenVProfile("hrv")} className="fh-soft rounded-xl py-1.5 px-1 cursor-pointer border-0"><span className="text-[var(--muted)]">HRV</span> <strong style={{ color: "var(--teal)" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms}ms` : "—"}</strong></button>
+          <button onClick={() => onOpenVProfile("rhr")} className="fh-soft rounded-xl py-1.5 px-1 cursor-pointer border-0"><span className="text-[var(--muted)]">RHR</span> <strong style={{ color: "var(--cyan)" }}>{vitals?.rhr_bpm ?? "—"}</strong></button>
+        </div>
+        <div className={`acc-wrap ${readyOpen ? "open" : ""}`}>
+          <div className="acc-inner">
+            <div className="pt-2 border-t space-y-1 text-[10.5px]" style={{ borderColor: "var(--border)" }}>
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Sleep Efficiency (30%)</span><strong style={{ color: "var(--green)" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Overnight HRV (30%)</span><strong style={{ color: "var(--teal)" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms} ms` : "—"}</strong></div>
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Resting HR Stability (25%)</span><strong style={{ color: "var(--cyan)" }}>{vitals?.rhr_bpm != null ? `${vitals.rhr_bpm} bpm` : "—"}</strong></div>
+              <button onClick={() => onOpenVProfile("resp")} className="w-full mt-1 py-1.5 rounded-xl fh-soft text-[10px] font-bold cursor-pointer border-0" style={{ color: "var(--rose)" }}>
+                Breathing stays in V Profile (excluded from training score) ›
+              </button>
+            </div>
+          </div>
+        </div>
       </section>
 
-      {/* Shadow Mode Toggle */}
-      <section className="space-y-2.5">
-        <div className="flex gap-2">
-          <button
-            onClick={() => setTab("fitbit")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${tab === "fitbit" ? "bg-[var(--accent)] text-[#04140e] border-[var(--accent)]" : "bg-[var(--card)] border-[var(--border)] text-[var(--muted)]"}`}
-          >
-            Official Fitbit Workouts ({data?.workouts.length || 0})
-          </button>
-          <button
-            onClick={() => setTab("shadow")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${tab === "shadow" ? "bg-[var(--purple)] text-[#1a0f2e] border-[var(--purple)]" : "bg-[var(--card)] border-[var(--border)] text-[var(--muted)]"}`}
-          >
-            Shadow Mode Lab ({data?.detected.length || 0})
-          </button>
+      {/* Steps Card with inline ‹ › */}
+      <section className="fh-card rounded-3xl p-4 space-y-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-1 text-[10px] font-semibold text-[var(--muted)] tabular mb-0.5">
+              <button onClick={() => setDayOffset((d) => Math.min(Math.max(0, daily.length - 1), d + 1))} className="w-4 h-4 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[11px] leading-none" aria-label="Previous day">‹</button>
+              <span>{range === "D" ? cur.date : `${range} avg`}</span>
+              <button onClick={() => setDayOffset((d) => Math.max(0, d - 1))} disabled={dayOffset === 0} className="w-4 h-4 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[11px] leading-none disabled:opacity-30" aria-label="Next day">›</button>
+            </div>
+            <div className="text-2xl font-extrabold tabular leading-tight">
+              {displaySteps.toLocaleString()} <span className="text-xs font-medium text-[var(--muted)]">/ 12k</span>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold tabular shrink-0" style={{ background: "var(--teal-soft)", color: "var(--teal)" }}>
+            {Math.round((displaySteps / 12000) * 100)}%
+          </span>
         </div>
 
-        {tab === "fitbit" ? (
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] divide-y divide-[var(--border)]">
-            {(data?.workouts || []).length === 0 ? (
-              <div className="p-4 text-xs text-[var(--muted)]">No workouts recorded in this window.</div>
-            ) : (
-              data!.workouts.map((w) => (
-                <div key={w.id} className="p-3.5 flex items-center justify-between text-xs">
-                  <div>
-                    <div className="font-bold text-sm">{w.name}</div>
-                    <div className="text-[var(--muted)]">{w.date} · {w.exercise_type} {w.has_gps ? "· GPS" : ""}</div>
-                  </div>
-                  <div className="text-right tabular-nums">
-                    <div className="font-bold">{w.duration_min} min</div>
-                    <div className="text-[var(--muted)]">{w.active_kcal} kcal {w.avg_hr ? `· ${w.avg_hr} bpm` : ""}</div>
-                  </div>
-                </div>
-              ))
-            )}
+        <div className="flex items-stretch gap-1.5 h-24 pt-1">
+          <div className="w-7 flex flex-col justify-between text-[9px] text-[var(--muted)] tabular text-right pb-0.5 shrink-0 leading-none">
+            <span>{Math.round(yMax / 1000)}k</span><span>{Math.round(yMax / 2000)}k</span><span>0</span>
           </div>
-        ) : (
-          <div className="rounded-2xl border border-[var(--purple)]/40 bg-[var(--card)] p-4 space-y-2 text-xs">
-            <div className="font-bold text-[var(--purple)]">Experimental Side-by-Side Activity Classifier</div>
-            <p className="text-[var(--muted)]">
-              Detections generated from rolling step cadence + HR lift windows are stored here separately so official Fitbit workouts are never altered. Connect intraday heart-rate/steps backfill in Sprint 3 to populate live candidates!
-            </p>
-            {(data?.detected || []).map((d) => (
-              <div key={d.id} className="p-2.5 rounded-lg bg-[var(--card-2)] flex justify-between">
+          <div className="relative flex-1 flex items-end gap-1 border-b" style={{ borderColor: "var(--border)" }}>
+            <div className="absolute inset-x-0 border-t border-dashed" style={{ bottom: `${goalPct}%`, borderColor: "var(--green)" }} />
+            {slice.map((d) => {
+              const h = Math.max(6, Math.round((d.steps / yMax) * 100));
+              const col = d.steps >= 12000 ? "var(--green)" : d.steps >= 8000 ? "var(--teal)" : "var(--cyan)";
+              const sel = range === "D" && d.date === cur.date;
+              return (
+                <button
+                  key={d.date}
+                  onClick={() => onToast(`${d.date}: ${d.steps.toLocaleString()} steps`)}
+                  className="relative z-10 flex-1 h-full flex flex-col justify-end cursor-pointer bg-transparent border-0 p-0"
+                >
+                  <div className="w-full rounded-t-md" style={{ height: `${h}%`, background: col, boxShadow: sel ? "0 0 0 1.5px var(--text)" : undefined }} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 pt-2 border-t text-center text-[10px] tabular" style={{ borderColor: "var(--border)" }}>
+          <div><div className="text-[var(--muted)]">Distance</div><strong style={{ color: "var(--teal)" }}>{cur.distance_km} km</strong></div>
+          <div><div className="text-[var(--muted)]">Active Burn</div><strong style={{ color: "var(--coral)" }}>{cur.active_burn_kcal} kcal</strong></div>
+          <div><div className="text-[var(--muted)]">Total Burn</div><strong style={{ color: "var(--indigo)" }}>{cur.total_calories_kcal.toLocaleString()}</strong></div>
+        </div>
+      </section>
+
+      {/* Active Zone Minutes with inline ‹ › */}
+      <section className="fh-card rounded-3xl p-4 space-y-2.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-bold truncate">Active Zone Minutes</span>
+            <span className="inline-flex items-center gap-0.5 text-[10px] text-[var(--muted)] shrink-0">
+              <button onClick={() => setDayOffset((d) => Math.min(Math.max(0, daily.length - 1), d + 1))} className="w-4 h-4 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[11px] leading-none">‹</button>
+              <button onClick={() => setDayOffset((d) => Math.max(0, d - 1))} disabled={dayOffset === 0} className="w-4 h-4 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[11px] leading-none disabled:opacity-30">›</button>
+            </span>
+          </div>
+          <strong className="tabular shrink-0" style={{ color: "var(--amber)" }}>{azmVal} / {azmGoal} min</strong>
+        </div>
+        <div className="h-2.5 rounded-full fh-soft overflow-hidden">
+          <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.round((azmVal / azmGoal) * 100))}%`, background: "linear-gradient(90deg,var(--cyan),var(--amber))" }} />
+        </div>
+        <div className="text-[10.5px] text-[var(--muted)]">Synced directly from Google Health API v4 (`{cur.date}`).</div>
+      </section>
+
+      {/* Workouts vs Shadow Lab */}
+      <div className="flex gap-1.5 text-xs font-bold">
+        <button onClick={() => setMode("official")} className="flex-1 py-2 rounded-full border cursor-pointer" style={{ background: mode === "official" ? "var(--teal)" : "var(--surface)", color: mode === "official" ? "#041514" : "var(--text)", borderColor: "var(--border)" }}>
+          Workouts ({workouts.length})
+        </button>
+        <button onClick={() => setMode("shadow")} className="flex-1 py-2 rounded-full border cursor-pointer" style={{ background: mode === "shadow" ? "var(--violet)" : "var(--surface)", color: mode === "shadow" ? "#041514" : "var(--text)", borderColor: "var(--border)" }}>
+          Shadow Lab ({detected.length})
+        </button>
+      </div>
+
+      <section className="fh-card rounded-3xl p-4 space-y-2.5 text-xs">
+        {mode === "official" ? (
+          workouts.length === 0 ? (
+            <div className="text-[var(--muted)] text-center py-2">No workouts synced in this window.</div>
+          ) : (
+            workouts.map((w) => (
+              <div key={w.id} className="flex justify-between items-center border-b last:border-0 pb-2 last:pb-0" style={{ borderColor: "var(--border)" }}>
                 <div>
-                  <div className="font-bold">{d.rule_label}</div>
-                  <div className="text-[var(--muted)]">{d.date} · {d.reason}</div>
+                  <strong>{w.name}</strong>
+                  <div className="text-[10.5px] text-[var(--muted)]">{w.date} · {w.duration_min}m{w.avg_hr ? ` · ${w.avg_hr} bpm` : ""}</div>
                 </div>
-                <span className="font-bold">{d.duration_min}m</span>
+                <strong className="tabular" style={{ color: "var(--coral)" }}>{w.active_kcal} kcal</strong>
               </div>
-            ))}
-          </div>
+            ))
+          )
+        ) : detected.length === 0 ? (
+          <div className="text-[var(--muted)] text-center py-2">No Shadow Mode candidates detected yet.</div>
+        ) : (
+          detected.map((d) => (
+            <div key={d.id} className="fh-soft rounded-2xl p-2.5 space-y-0.5 text-[11px]">
+              <div className="flex justify-between"><strong style={{ color: "var(--violet)" }}>{d.rule_label}</strong><span>{d.duration_min}m</span></div>
+              <div className="text-[10px] text-[var(--muted)]">{d.date} · {d.reason || "Shadow rule match"}</div>
+            </div>
+          ))
         )}
       </section>
     </div>

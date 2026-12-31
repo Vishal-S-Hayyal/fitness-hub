@@ -1,11 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { apiFetch, fmtHoursMin } from "../lib/api";
 
-interface SleepStageSeg {
-  startTime: string;
-  endTime: string;
-  type: "AWAKE" | "LIGHT" | "DEEP" | "REM" | string;
+interface Props {
+  refreshTick: number;
+  onOpenVProfile: (sub?: "hrv" | "rhr" | "spo2" | "temp" | "resp") => void;
 }
 
 interface SleepRow {
@@ -19,176 +17,195 @@ interface SleepRow {
   light_min: number;
   awake_min: number;
   efficiency_pct: number;
-  raw_json?: string | null;
 }
 
-const STAGE_COLOR: Record<string, string> = {
-  AWAKE: "#f59e0b",
-  REM: "#38bdf8",
-  LIGHT: "#10b981",
-  DEEP: "#6366f1"
-};
-
-function SleepHypnogram({ session }: { session: SleepRow }) {
-  let stages: SleepStageSeg[] = [];
-  if (session.raw_json) {
-    try {
-      const parsed = JSON.parse(session.raw_json) as { stages?: SleepStageSeg[]; sleep?: { stages?: SleepStageSeg[] } };
-      stages = parsed.stages || parsed.sleep?.stages || [];
-    } catch {
-      stages = [];
-    }
-  }
-  const sMs = Date.parse(session.start_time);
-  const eMs = Date.parse(session.end_time);
-  const totalMs = Math.max(1, eMs - sMs);
-  if (!stages.length) return null;
-
-  const fmtTime = (iso: string) => {
-    const d = new Date(iso);
-    return d.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
-  };
-
-  return (
-    <div className="space-y-2 pt-2 border-t border-[var(--border)]">
-      <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
-        <span>Bedtime {fmtTime(session.start_time)}</span>
-        <span className="font-semibold text-[var(--text)]">Hypnogram Timeline</span>
-        <span>Wake {fmtTime(session.end_time)}</span>
-      </div>
-      <div className="w-full h-10 rounded-lg overflow-hidden bg-[var(--card-2)] flex">
-        {stages.map((seg, i) => {
-          const dur = Math.max(0, Date.parse(seg.endTime) - Date.parse(seg.startTime));
-          const pct = (dur / totalMs) * 100;
-          if (pct <= 0) return null;
-          return (
-            <div
-              key={i}
-              style={{ width: `${pct}%`, backgroundColor: STAGE_COLOR[seg.type] || "#475569" }}
-              title={`${seg.type}: ${Math.round(dur / 60000)} min`}
-            />
-          );
-        })}
-      </div>
-      <div className="flex flex-wrap gap-3 text-[10px] text-[var(--muted)]">
-        {Object.entries(STAGE_COLOR).map(([k, col]) => (
-          <span key={k} className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: col }} /> {k}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
+interface VitalRow {
+  rhr_bpm: number | null;
+  hrv_ms: number | null;
+  spo2_pct: number | null;
+  resp_rate: number | null;
+  skin_temp_delta: number | null;
 }
 
-export default function SleepPage({ refreshTick }: { refreshTick: number }) {
-  const [days, setDays] = useState<7 | 30>(7);
+export default function SleepPage({ refreshTick, onOpenVProfile }: Props) {
+  const [range, setRange] = useState<"D" | "W" | "M" | "3M" | "Y">("D");
+  const [offset, setOffset] = useState(0);
+  const [stageTab, setStageTab] = useState<"timeline" | "benchmark" | "avg30">("benchmark");
   const [sessions, setSessions] = useState<SleepRow[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [vitals, setVitals] = useState<VitalRow | null>(null);
 
   useEffect(() => {
+    const days = range === "D" ? 14 : range === "W" ? 7 : range === "M" ? 30 : 90;
     apiFetch<{ sessions: SleepRow[] }>(`/api/sleep?days=${days}`)
-      .then((res) => { setSessions(res.sessions); setError(null); })
-      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load sleep"));
-  }, [days, refreshTick]);
+      .then((res) => {
+        // Deduplicate per date picking highest staged duration
+        const map = new Map<string, SleepRow>();
+        for (const s of res.sessions || []) {
+          const prev = map.get(s.date);
+          const sStaged = s.deep_min + s.rem_min + s.light_min;
+          const pStaged = prev ? prev.deep_min + prev.rem_min + prev.light_min : -1;
+          if (!prev || sStaged > pStaged || (sStaged === pStaged && s.duration_min > prev.duration_min)) {
+            map.set(s.date, s);
+          }
+        }
+        setSessions(Array.from(map.values()).sort((a, b) => (a.date < b.date ? 1 : -1)));
+      })
+      .catch(() => {});
+    apiFetch<{ vitals: VitalRow | null }>("/api/today")
+      .then((res) => setVitals(res.vitals || null))
+      .catch(() => {});
+  }, [range, refreshTick]);
 
-  const latest = sessions[0];
-  const chartData = [...sessions].reverse().map((s) => ({
-    date: s.date.slice(5),
-    Deep: Number((s.deep_min / 60).toFixed(2)),
-    REM: Number((s.rem_min / 60).toFixed(2)),
-    Light: Number((s.light_min / 60).toFixed(2))
-  }));
+  const cur = sessions[offset] || sessions[0];
+  const tot = cur ? Math.max(1, cur.deep_min + cur.rem_min + cur.light_min + cur.awake_min) : 1;
+  const pct = (m: number) => Math.round((m / tot) * 100);
+
+  const stageMeta = cur
+    ? [
+        { k: "awake", label: "Awake", min: cur.awake_min, pct: pct(cur.awake_min), css: "var(--awake)", bench: [5, 15] },
+        { k: "rem",   label: "REM",   min: cur.rem_min,   pct: pct(cur.rem_min),   css: "var(--rem)",   bench: [20, 25] },
+        { k: "light", label: "Light", min: cur.light_min, pct: pct(cur.light_min), css: "var(--light)", bench: [50, 60] },
+        { k: "deep",  label: "Deep",  min: cur.deep_min,  pct: pct(cur.deep_min),  css: "var(--deep)",  bench: [13, 23] }
+      ]
+    : [];
+
+  const avgOf = (fn: (s: SleepRow) => number) =>
+    sessions.length ? Math.round(sessions.reduce((a, b) => a + fn(b), 0) / sessions.length) : 0;
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold">Sleep</h1>
-        <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5 text-xs">
-          {([7, 30] as const).map((d) => (
-            <button
-              key={d}
-              onClick={() => setDays(d)}
-              className={`px-3 py-1 rounded-md font-semibold cursor-pointer ${days === d ? "bg-[var(--sky)] text-[#041421]" : "text-[var(--muted)]"}`}
-            >
-              {d}d
-            </button>
-          ))}
-        </div>
+    <div className="space-y-3.5">
+      {/* Static D / W / M / 3M / Y Pill */}
+      <div className="flex gap-1 p-1 rounded-full fh-card text-[11px] font-bold">
+        {(["D", "W", "M", "3M", "Y"] as const).map((r) => (
+          <button
+            key={r}
+            onClick={() => { setRange(r); setOffset(0); }}
+            className="flex-1 py-1 rounded-full cursor-pointer border-0"
+            style={{ background: range === r ? "var(--teal)" : "transparent", color: range === r ? "#041514" : "var(--muted)" }}
+          >
+            {r}
+          </button>
+        ))}
       </div>
 
-      {error && <div className="rounded-xl border border-[var(--rose)]/40 bg-[var(--card)] p-3 text-xs text-[var(--rose)]">{error}</div>}
+      {/* Hero Sleep Tile with inline ‹ › */}
+      <section className="fh-card rounded-3xl p-4 space-y-2.5">
+        <div className="flex items-center justify-between text-[10.5px] font-bold tabular text-[var(--muted)] -mb-1">
+          <button onClick={() => setOffset((o) => Math.min(Math.max(0, sessions.length - 1), o + 1))} className="w-6 h-6 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-sm" aria-label="Previous night">‹</button>
+          <span>{range === "D" ? (cur?.date || "Last night") : `${range} (${sessions.length} nights)`}</span>
+          <button onClick={() => setOffset((o) => Math.max(0, o - 1))} disabled={offset === 0} className="w-6 h-6 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-sm disabled:opacity-30" aria-label="Next night">›</button>
+        </div>
 
-      {latest && (
-        <section className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
-          <div className="flex items-baseline justify-between">
-            <div>
-              <div className="text-xs text-[var(--muted)]">Last Night ({latest.date})</div>
-              <div className="text-2xl font-bold">{fmtHoursMin(latest.duration_min)}</div>
-            </div>
-            <span className="text-xs px-2.5 py-1 rounded-full bg-[var(--card-2)] font-semibold text-[var(--sky)]">
-              {latest.efficiency_pct}% efficiency
-            </span>
-          </div>
-          <div className="grid grid-cols-4 gap-2 text-center text-xs">
-            <div className="rounded-xl bg-[var(--card-2)] p-2">
-              <div className="text-[var(--muted)]">Deep</div>
-              <div className="font-bold text-[#6366f1]">{fmtHoursMin(latest.deep_min)}</div>
-            </div>
-            <div className="rounded-xl bg-[var(--card-2)] p-2">
-              <div className="text-[var(--muted)]">REM</div>
-              <div className="font-bold text-[var(--sky)]">{fmtHoursMin(latest.rem_min)}</div>
-            </div>
-            <div className="rounded-xl bg-[var(--card-2)] p-2">
-              <div className="text-[var(--muted)]">Light</div>
-              <div className="font-bold text-[var(--accent)]">{fmtHoursMin(latest.light_min)}</div>
-            </div>
-            <div className="rounded-xl bg-[var(--card-2)] p-2">
-              <div className="text-[var(--muted)]">Awake</div>
-              <div className="font-bold text-[var(--amber)]">{fmtHoursMin(latest.awake_min)}</div>
-            </div>
-          </div>
-          <SleepHypnogram session={latest} />
-        </section>
-      )}
-
-      <section className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-2">
-        <div className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Sleep Stages (Hours)</div>
-        {chartData.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[var(--muted)]">No synced sleep sessions yet. Tap Sync once connected to Google Health.</div>
+        {range === "D" ? (
+          cur ? (
+            <>
+              <div className="flex items-end justify-between gap-2">
+                <div>
+                  <div className="text-2xl font-extrabold tabular leading-tight">{fmtHoursMin(cur.duration_min)}</div>
+                  <div className="text-[10px] text-[var(--muted)]">{cur.awake_min}m awake</div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full text-[10px] font-bold tabular" style={{ background: "var(--teal-soft)", color: "var(--green)" }}>
+                  {cur.efficiency_pct}% eff
+                </span>
+              </div>
+              <div className="space-y-1.5 pt-1">
+                {stageMeta.map((st) => (
+                  <div key={st.k} className="flex items-center gap-2">
+                    <span className="w-10 text-[10px] font-semibold text-[var(--muted)]">{st.label}</span>
+                    <div className="flex-1 h-3 rounded-[4px] fh-soft overflow-hidden">
+                      <div className="h-full rounded-[4px]" style={{ width: `${st.pct}%`, background: st.css }} />
+                    </div>
+                    <span className="w-11 text-right text-[10px] tabular font-bold">{fmtHoursMin(st.min)}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="text-xs text-[var(--muted)] py-4 text-center">No sleep sessions synced yet.</div>
+          )
         ) : (
-          <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <XAxis dataKey="date" tick={{ fill: "var(--muted)", fontSize: 11 }} />
-                <YAxis tick={{ fill: "var(--muted)", fontSize: 11 }} unit="h" />
-                <Tooltip contentStyle={{ backgroundColor: "var(--card)", borderColor: "var(--border)", borderRadius: 10, fontSize: 12 }} />
-                <Bar dataKey="Deep" stackId="a" fill="#6366f1" />
-                <Bar dataKey="REM" stackId="a" fill="#38bdf8" />
-                <Bar dataKey="Light" stackId="a" fill="#10b981" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+          <div className="flex items-end gap-1.5 h-28 pt-2">
+            {sessions.slice(0, 14).reverse().map((s) => {
+              const h = Math.max(12, Math.round((s.duration_min / 540) * 100));
+              return (
+                <div key={s.id} className="flex-1 h-full flex flex-col justify-end" title={`${s.date}: ${fmtHoursMin(s.duration_min)}`}>
+                  <div className="w-full rounded-t-md" style={{ height: `${h}%`, background: s.duration_min >= 450 ? "var(--green)" : "var(--teal)" }} />
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
 
-      {sessions.length > 0 && (
-        <section className="rounded-2xl border border-[var(--border)] bg-[var(--card)] divide-y divide-[var(--border)]">
-          {sessions.slice(0, 14).map((s) => (
-            <div key={s.id} className="p-3.5 flex items-center justify-between text-xs">
-              <div>
-                <div className="font-bold">{s.date}</div>
-                <div className="text-[var(--muted)]">Deep {fmtHoursMin(s.deep_min)} · REM {fmtHoursMin(s.rem_min)} · Awake {fmtHoursMin(s.awake_min)}</div>
-              </div>
-              <div className="text-right tabular-nums">
-                <div className="font-bold text-sm">{fmtHoursMin(s.duration_min)}</div>
-                <div className="text-[var(--muted)]">{s.efficiency_pct}%</div>
-              </div>
-            </div>
-          ))}
+      {/* Breakdown / Benchmark / 30-day avg */}
+      {cur && (
+        <section className="fh-card rounded-3xl p-4 space-y-3">
+          <div className="grid grid-cols-3 gap-1.5 text-[10.5px] font-bold">
+            {([["timeline", "Breakdown"], ["benchmark", "Benchmark"], ["avg30", "Avg"]] as const).map(([k, l]) => (
+              <button key={k} onClick={() => setStageTab(k)} className="py-1.5 rounded-full cursor-pointer border-0" style={{ background: stageTab === k ? "var(--teal)" : "var(--surface-2)", color: stageTab === k ? "#041514" : "var(--muted)" }}>
+                {l}
+              </button>
+            ))}
+          </div>
+          <div className="space-y-2.5 text-xs">
+            {stageMeta.map((st) => {
+              const [lo, hi] = st.bench;
+              const ok = st.pct >= lo && st.pct <= hi;
+              const avg = st.k === "deep" ? avgOf((s) => s.deep_min) : st.k === "rem" ? avgOf((s) => s.rem_min) : st.k === "light" ? avgOf((s) => s.light_min) : avgOf((s) => s.awake_min);
+              const diff = st.min - avg;
+              if (stageTab === "avg30") {
+                return (
+                  <div key={st.k} className="flex justify-between items-center border-b last:border-0 pb-1.5 last:pb-0" style={{ borderColor: "var(--border)" }}>
+                    <span className="flex items-center gap-1.5 font-semibold"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: st.css }} />{st.label}</span>
+                    <span className="tabular"><strong>{fmtHoursMin(st.min)}</strong> <span className="text-[var(--muted)]">vs {fmtHoursMin(avg)}</span> <strong style={{ color: diff >= 0 ? "var(--teal)" : "var(--muted)" }}>{diff >= 0 ? "+" : ""}{diff}m</strong></span>
+                  </div>
+                );
+              }
+              return (
+                <div key={st.k} className="space-y-1">
+                  <div className="flex justify-between tabular">
+                    <span className="font-semibold">{st.label}{stageTab === "benchmark" ? <span className="text-[var(--muted)] font-normal"> · {lo}–{hi}%</span> : null}</span>
+                    <strong style={{ color: stageTab === "benchmark" ? (ok ? "var(--teal)" : "var(--awake)") : undefined }}>{st.pct}%</strong>
+                  </div>
+                  <div className="h-2 rounded-sm fh-soft overflow-hidden">
+                    <div className="h-full rounded-sm" style={{ width: `${st.pct}%`, background: st.css }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </section>
       )}
+
+      {/* Overnight Vitals → V Profile popover */}
+      <section className="fh-card rounded-3xl p-4 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <div className="text-xs font-bold">Overnight Vitals</div>
+          <span className="text-[10px] text-[var(--muted)]">Tap to inspect in V</span>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-xs tabular">
+          <button onClick={() => onOpenVProfile("hrv")} className="fh-soft rounded-2xl p-3 text-left cursor-pointer border-0">
+            <div className="text-[10px] text-[var(--muted)]">HRV (RMSSD)</div>
+            <strong className="text-base" style={{ color: "var(--teal)" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms} ms` : "—"}</strong>
+          </button>
+          <button onClick={() => onOpenVProfile("rhr")} className="fh-soft rounded-2xl p-3 text-left cursor-pointer border-0">
+            <div className="text-[10px] text-[var(--muted)]">Resting HR</div>
+            <strong className="text-base" style={{ color: "var(--cyan)" }}>{vitals?.rhr_bpm != null ? `${vitals.rhr_bpm} bpm` : "—"}</strong>
+          </button>
+          <button onClick={() => onOpenVProfile("spo2")} className="fh-soft rounded-2xl p-3 text-left cursor-pointer border-0">
+            <div className="text-[10px] text-[var(--muted)]">SpO2</div>
+            <strong className="text-base" style={{ color: "var(--green)" }}>{vitals?.spo2_pct != null ? `${vitals.spo2_pct}%` : "—"}</strong>
+          </button>
+          <button onClick={() => onOpenVProfile("resp")} className="fh-soft rounded-2xl p-3 text-left cursor-pointer border-0">
+            <div className="text-[10px] text-[var(--muted)]">Breathing</div>
+            <strong className="text-base" style={{ color: "var(--rose)" }}>{vitals?.resp_rate != null ? `${vitals.resp_rate} brpm` : "—"}</strong>
+          </button>
+        </div>
+        <button onClick={() => onOpenVProfile("temp")} className="w-full fh-soft rounded-2xl px-3 py-2 flex items-center justify-between text-[11px] tabular cursor-pointer border-0">
+          <span className="text-[var(--muted)]">Skin Temp Δ</span>
+          <strong style={{ color: "var(--amber)" }}>{vitals?.skin_temp_delta != null ? `${vitals.skin_temp_delta > 0 ? "+" : ""}${vitals.skin_temp_delta}°C ›` : "—"}</strong>
+        </button>
+      </section>
     </div>
   );
 }
