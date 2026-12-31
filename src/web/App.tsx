@@ -56,6 +56,7 @@ export default function App() {
   }>({ loading: true, authenticated: false, email: null, secretsConfigured: false });
 
   const [dark, setDark] = useState<boolean>(() => localStorage.getItem("fh_theme") !== "light");
+  const [hometown, setHometown] = useState<boolean>(() => localStorage.getItem("fh_hometown") === "1");
   const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -82,6 +83,10 @@ export default function App() {
     document.documentElement.classList.toggle("light", !dark);
     localStorage.setItem("fh_theme", dark ? "dark" : "light");
   }, [dark]);
+
+  useEffect(() => {
+    localStorage.setItem("fh_hometown", hometown ? "1" : "0");
+  }, [hometown]);
 
   useEffect(() => {
     const onPop = () => setRoute(normalizeRoute(window.location.pathname));
@@ -307,6 +312,29 @@ export default function App() {
             ◐
           </button>
           <button
+            onClick={() => {
+              setHometown((v) => {
+                const next = !v;
+                showToast(next ? "Hometown recovery mode ON — caps relaxed" : "Standard cut mode ON");
+                return next;
+              });
+            }}
+            className="w-8 h-8 rounded-full inline-flex items-center justify-center leading-none shrink-0 cursor-pointer border"
+            style={{
+              background: hometown ? "var(--teal-soft)" : "var(--surface)",
+              borderColor: hometown ? "var(--teal)" : "var(--border)",
+              color: hometown ? "var(--teal)" : "var(--muted)"
+            }}
+            title="Hometown Recovery Mode"
+            aria-label="Hometown Recovery Mode"
+            aria-pressed={hometown}
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+              <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+            </svg>
+          </button>
+          <button
             onClick={toggleVProfile}
             className="w-8 h-8 rounded-full inline-flex items-center justify-center text-xs font-bold leading-none shrink-0 cursor-pointer border-0 relative"
             style={{ background: "var(--teal)", color: dark ? "#041514" : "#ffffff" }}
@@ -407,7 +435,7 @@ export default function App() {
       </div>
 
       {/* Main Routed Content */}
-      <main className="flex-1 px-4 pt-2 pb-28 space-y-3.5">
+      <main key={route} className="ios-page flex-1 px-4 pt-2 pb-28 space-y-3.5">
         {route === "/" && (
           <TodayPage
             refreshTick={refreshTick}
@@ -417,6 +445,7 @@ export default function App() {
             onOpenVProfile={openVProfile}
             onToast={showToast}
             onLogged={() => setRefreshTick((t) => t + 1)}
+            hometown={hometown}
           />
         )}
         {route === "/activity" && (

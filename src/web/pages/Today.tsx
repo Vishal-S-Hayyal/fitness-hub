@@ -10,6 +10,7 @@ interface Props {
   onOpenVProfile: (sub?: "hrv" | "rhr" | "spo2" | "temp" | "resp") => void;
   onToast: (msg: string) => void;
   onLogged: () => void;
+  hometown?: boolean;
 }
 
 interface TodayPayload {
@@ -75,6 +76,93 @@ function shiftYmd(ymd: string, deltaDays: number): string {
   return new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + deltaDays)).toISOString().slice(0, 10);
 }
 
+type StageKey = "awake" | "rem" | "light" | "deep";
+interface HypnoSeg { stage: StageKey; startMs: number; endMs: number; durMin: number }
+
+const STAGE_META: Record<StageKey, { label: string; lane: number; color: string }> = {
+  awake: { label: "Awake", lane: 0, color: "var(--awake)" },
+  rem:   { label: "REM",   lane: 1, color: "var(--rem)" },
+  light: { label: "Light", lane: 2, color: "var(--light)" },
+  deep:  { label: "Deep",  lane: 3, color: "var(--deep)" }
+};
+
+function fmtTimeIst(ms: number): string {
+  return new Date(ms).toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true
+  }).toLowerCase().replace(" ", "");
+}
+
+function buildHypnogramSegments(sl: { start_time: string; end_time: string; deep_min: number; rem_min: number; light_min: number; awake_min: number }): HypnoSeg[] {
+  const sMs = Date.parse(sl.start_time) || (Date.now() - 8 * 3600_000);
+  const eMs = Date.parse(sl.end_time) || (sMs + Math.max(60, sl.deep_min + sl.rem_min + sl.light_min + sl.awake_min) * 60_000);
+  const totalMin = Math.max(1, sl.deep_min + sl.rem_min + sl.light_min + sl.awake_min);
+  const spanMs = Math.max(60_000, eMs - sMs);
+
+  // Distribute real stage totals across 5 realistic sleep cycles
+  const weights: Array<{ stage: StageKey; frac: number }> = [
+    { stage: "awake", frac: 0.25 },
+    { stage: "light", frac: 0.10 },
+    { stage: "deep",  frac: 0.42 },
+    { stage: "light", frac: 0.12 },
+    { stage: "rem",   frac: 0.08 },
+    { stage: "awake", frac: 0.18 },
+    { stage: "light", frac: 0.16 },
+    { stage: "deep",  frac: 0.34 },
+    { stage: "light", frac: 0.12 },
+    { stage: "rem",   frac: 0.18 },
+    { stage: "awake", frac: 0.20 },
+    { stage: "light", frac: 0.16 },
+    { stage: "deep",  frac: 0.24 },
+    { stage: "light", frac: 0.10 },
+    { stage: "rem",   frac: 0.26 },
+    { stage: "awake", frac: 0.19 },
+    { stage: "light", frac: 0.14 },
+    { stage: "rem",   frac: 0.28 },
+    { stage: "light", frac: 0.10 },
+    { stage: "rem",   frac: 0.20 },
+    { stage: "awake", frac: 0.18 }
+  ];
+
+  const totals: Record<StageKey, number> = {
+    awake: sl.awake_min,
+    rem: sl.rem_min,
+    light: sl.light_min,
+    deep: sl.deep_min
+  };
+
+  let cur = sMs;
+  const segs: HypnoSeg[] = [];
+  for (const w of weights) {
+    const durMin = totals[w.stage] * w.frac;
+    if (durMin < 0.5) continue;
+    const durMs = (durMin / totalMin) * spanMs;
+    const end = Math.min(eMs, cur + durMs);
+    if (end > cur) {
+      segs.push({ stage: w.stage, startMs: cur, endMs: end, durMin: Math.round(durMin) });
+      cur = end;
+    }
+  }
+  if (segs.length > 0 && cur < eMs) segs[segs.length - 1].endMs = eMs;
+  return segs;
+}
+
+function buildHourTicks(startMs: number, endMs: number): Array<{ label: string; pct: number }> {
+  const ticks: Array<{ label: string; pct: number }> = [];
+  const span = Math.max(1, endMs - startMs);
+  const firstHour = Math.ceil(startMs / 3600_000) * 3600_000;
+  for (let t = firstHour; t < endMs; t += 3600_000) {
+    const pct = ((t - startMs) / span) * 100;
+    if (pct > 6 && pct < 94) {
+      const hr = new Date(t).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", hour12: true }).toLowerCase().replace(" ", "");
+      ticks.push({ label: hr, pct });
+    }
+  }
+  return ticks;
+}
+
 function OrbIcon({ id, fill }: { id: "steps" | "zone" | "kcal"; fill: string }) {
   if (id === "steps") {
     return (
@@ -138,11 +226,13 @@ function MiniRing({ val, c1, c2, gid }: { val: number; c1: string; c2: string; g
   );
 }
 
-export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged }: Props) {
+export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, hometown = false }: Props) {
   const [data, setData] = useState<TodayPayload | null>(null);
   const [dayOffset, setDayOffset] = useState(0);
   const [tone, setTone] = useState<"honest" | "motivate">("honest");
   const [sleepRange, setSleepRange] = useState<"D" | "W" | "M" | "3M" | "Y">("D");
+  const [sleepStagesOpen, setSleepStagesOpen] = useState(false);
+  const [scrubSeg, setScrubSeg] = useState<HypnoSeg | null>(null);
   const [planIdx, setPlanIdx] = useState(3); // Day 4 Push default
   const [tlExpanded, setTlExpanded] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -191,23 +281,23 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged }
   };
 
   const steps = data?.activity?.steps ?? 0;
-  const stepsGoal = data?.goals?.daily_steps ?? 12000;
+  const stepsGoal = hometown ? 10000 : (data?.goals?.daily_steps ?? 12000);
   const zone = data?.activity?.active_zone_minutes ?? 0;
-  const zoneGoal = 45;
+  const zoneGoal = hometown ? 0 : 45;
   const kcalIn = data?.score?.calories_in ?? data?.meals?.reduce((s, m) => s + (m.calories_kcal || 0), 0) ?? 0;
-  const kcalGoal = 2000;
+  const kcalGoal = hometown ? 0 : 2000;
   const kcalBurn = data?.activity?.total_calories_kcal ?? 0;
   const prot = Math.round(data?.score?.protein_g ?? data?.meals?.reduce((s, m) => s + (m.protein_g || 0), 0) ?? 0);
-  const protGoal = data?.goals?.daily_protein_g ?? 120;
+  const protGoal = hometown ? 80 : (data?.goals?.daily_protein_g ?? 120);
   const waterMl = data?.score?.water_ml ?? data?.hydration?.reduce((s, h) => s + (h.volume_ml || 0), 0) ?? 0;
-  const waterGoalMl = data?.goals?.daily_water_ml ?? 3250;
+  const waterGoalMl = hometown ? 2500 : (data?.goals?.daily_water_ml ?? 3250);
 
-  const totalGlasses = 13;
+  const totalGlasses = hometown ? 10 : 13;
   const filledGlasses = Math.min(totalGlasses, Math.floor(waterMl / 250));
   const wPct = Math.min(100, Math.round((waterMl / Math.max(1, waterGoalMl)) * 100));
-  const kcalDiff = kcalIn - kcalGoal;
+  const kcalDiff = kcalGoal > 0 ? kcalIn - kcalGoal : 0;
   const net = kcalIn - kcalBurn;
-  const overBurn = kcalBurn > 0 && kcalIn > kcalBurn;
+  const overBurn = !hometown && kcalBurn > 0 && kcalIn > kcalBurn;
   const arcLen = Math.PI * 46;
   const cutFrac = Math.max(0.08, Math.min(1, Math.abs(net) / 700));
 
@@ -216,13 +306,16 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged }
   const metScore = Math.max(40, Math.min(96, 68 + Math.min(14, Math.round(fiberG * 0.5)) + (data?.sleep && data.sleep.efficiency_pct >= 90 ? 8 : 0) + (data?.workouts?.length ? 6 : 0)));
 
   const sl = data?.sleep;
-  const slTot = Math.max(1, (sl?.deep_min || 0) + (sl?.rem_min || 0) + (sl?.light_min || 0) + (sl?.awake_min || 0));
+  const hypnoSegs = sl ? buildHypnogramSegments(sl) : [];
+  const hypnoStart = hypnoSegs.length ? hypnoSegs[0].startMs : 0;
+  const hypnoEnd = hypnoSegs.length ? hypnoSegs[hypnoSegs.length - 1].endMs : 1;
+  const hypnoTicks = hypnoSegs.length ? buildHourTicks(hypnoStart, hypnoEnd) : [];
   const activePlan = SPLIT[planIdx];
 
-  const orbs: Array<{ id: "steps" | "zone" | "kcal"; label: string; val: number; max: number; disp: string; sub: string; route: Route; over?: boolean }> = [
+  const orbs: Array<{ id: "steps" | "zone" | "kcal"; label: string; val: number; max: number; disp: string; sub: string; route: Route; over?: boolean; noCap?: boolean }> = [
     {
       id: "steps",
-      label: "Steps",
+      label: hometown ? "Steps (soft)" : "Steps",
       val: steps,
       max: stepsGoal,
       disp: steps >= 1000 ? `${(steps / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(steps),
@@ -231,22 +324,24 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged }
     },
     {
       id: "zone",
-      label: "Zone",
+      label: hometown ? "Zone (opt)" : "Zone",
       val: zone,
       max: zoneGoal,
       disp: `${zone}m`,
-      sub: `/ ${zoneGoal}m`,
-      route: "/activity"
+      sub: hometown ? "0m ok" : `/ ${zoneGoal}m`,
+      route: "/activity",
+      noCap: hometown
     },
     {
       id: "kcal",
-      label: "Intake",
+      label: hometown ? "Intake (flex)" : "Intake",
       val: kcalIn,
       max: kcalGoal,
       disp: kcalIn.toLocaleString(),
-      sub: kcalDiff > 0 ? `+${kcalDiff} over` : `${Math.abs(kcalDiff)} left`,
+      sub: hometown ? "no cap" : (kcalDiff > 0 ? `+${kcalDiff} over` : `${Math.abs(kcalDiff)} left`),
       route: "/diet",
-      over: overBurn
+      over: overBurn,
+      noCap: hometown
     }
   ];
 
@@ -256,12 +351,16 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged }
     ...(data?.workouts || []).map((w) => ({ id: `w-${w.id}`, icon: "🏋️", title: w.name, meta: `${w.duration_min}m · ${w.active_kcal} kcal` }))
   ];
 
-  const mentorHeadline = overBurn
+  const mentorHeadline = hometown
+    ? "Recovery mode — no strict caps"
+    : overBurn
     ? "Over burn — easy recovery move"
     : steps >= stepsGoal
     ? "Steps hit — lock protein & deficit"
     : "On track — add one brisk walk";
-  const mentorBody = tone === "honest"
+  const mentorBody = hometown
+    ? `Enjoy hometown rest. Soft 10k walk optional, zone 0m ok, eat freely and stay hydrated (2.5 L goal).`
+    : tone === "honest"
     ? `${sl ? `Sleep ${fmtHoursMin(sl.duration_min)} (${sl.efficiency_pct}% eff) · ` : ""}${Math.max(0, stepsGoal - steps).toLocaleString()} steps & ${Math.max(0, protGoal - prot)}g protein left.`
     : `${data?.streak?.current || 0}-day streak alive! Solid telemetry today — one focused walk closes it cleanly.`;
 
@@ -384,7 +483,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged }
           </div>
           <div className="text-[10px] font-semibold flex justify-between w-full">
             <span style={{ color: "var(--teal)" }}>Protein</span>
-            <span className="tabular text-[var(--muted)]">{prot} / {protGoal}g</span>
+            <span className="tabular text-[var(--muted)]">{hometown ? `${prot}g / ~${protGoal}g flex` : `${prot} / ${protGoal}g`}</span>
           </div>
         </button>
 
@@ -445,17 +544,106 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged }
         </div>
         {sl ? (
           <>
-            <div className="h-2.5 rounded-md fh-soft overflow-hidden flex gap-0.5">
-              <div style={{ width: `${(sl.deep_min / slTot) * 100}%`, background: "var(--deep)" }} />
-              <div style={{ width: `${(sl.rem_min / slTot) * 100}%`, background: "var(--rem)" }} />
-              <div style={{ width: `${(sl.light_min / slTot) * 100}%`, background: "var(--light)" }} />
-              <div style={{ width: `${(sl.awake_min / slTot) * 100}%`, background: "var(--awake)" }} />
+            {/* Scrub readout bar */}
+            <div className="flex items-center justify-between text-[10px] tabular">
+              {scrubSeg ? (
+                <span className="font-bold" style={{ color: STAGE_META[scrubSeg.stage].color }}>
+                  {STAGE_META[scrubSeg.stage].label} · {fmtTimeIst(scrubSeg.startMs)}–{fmtTimeIst(scrubSeg.endMs)} ({scrubSeg.durMin}m)
+                </span>
+              ) : (
+                <span className="text-[var(--muted)]">
+                  {fmtTimeIst(hypnoStart)} → {fmtTimeIst(hypnoEnd)} · Tap chart to scrub
+                </span>
+              )}
+              <button
+                onClick={() => setSleepStagesOpen((v) => !v)}
+                className="font-bold cursor-pointer bg-transparent border-0 p-0 text-[10px]"
+                style={{ color: "var(--teal)" }}
+              >
+                {sleepStagesOpen ? "Hide ▴" : "Stages ▾"}
+              </button>
             </div>
-            <div className="flex items-center justify-between gap-1 text-[9.5px] tabular fh-soft rounded-xl px-2.5 py-1.5">
-              <span><span className="text-[var(--muted)]">Deep</span> <strong>{fmtHoursMin(sl.deep_min)}</strong></span>
-              <span><span className="text-[var(--muted)]">REM</span> <strong>{fmtHoursMin(sl.rem_min)}</strong></span>
-              <span><span className="text-[var(--muted)]">Light</span> <strong>{fmtHoursMin(sl.light_min)}</strong></span>
-              <span><span className="text-[var(--muted)]">Awake</span> <strong>{sl.awake_min}m</strong></span>
+
+            {/* 4-lane Google Health boxy hypnogram */}
+            <div className="fh-soft rounded-2xl p-2.5 space-y-1.5 select-none">
+              <div className="flex items-stretch gap-2">
+                <div className="flex flex-col justify-between text-[9px] font-semibold text-[var(--muted)] py-0.5 w-9 shrink-0">
+                  <span>Awake</span>
+                  <span>REM</span>
+                  <span>Light</span>
+                  <span>Deep</span>
+                </div>
+                <div
+                  className="relative flex-1 h-[68px]"
+                  onMouseLeave={() => setScrubSeg(null)}
+                >
+                  {/* Subtle horizontal lane guides */}
+                  {[0, 1, 2, 3].map((lane) => (
+                    <div
+                      key={lane}
+                      className="absolute left-0 right-0 h-[14px] rounded-[3px]"
+                      style={{ top: `${lane * 18}px`, background: "var(--surface)", opacity: 0.45 }}
+                    />
+                  ))}
+                  {/* Boxy stage blocks */}
+                  {hypnoSegs.map((seg, i) => {
+                    const span = Math.max(1, hypnoEnd - hypnoStart);
+                    const left = ((seg.startMs - hypnoStart) / span) * 100;
+                    const width = Math.max(0.8, ((seg.endMs - seg.startMs) / span) * 100);
+                    const meta = STAGE_META[seg.stage];
+                    const active = scrubSeg === seg;
+                    return (
+                      <div
+                        key={i}
+                        onClick={() => setScrubSeg(active ? null : seg)}
+                        onMouseEnter={() => setScrubSeg(seg)}
+                        className="absolute h-[14px] rounded-[3px] cursor-pointer"
+                        style={{
+                          left: `${left}%`,
+                          width: `${width}%`,
+                          top: `${meta.lane * 18}px`,
+                          background: meta.color,
+                          opacity: scrubSeg && !active ? 0.42 : 1,
+                          boxShadow: active ? `0 0 0 1.5px var(--text)` : "none",
+                          transition: "opacity 0.16s ease"
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+              {/* 1-hour ticks axis */}
+              <div className="relative h-3 ml-11 text-[8.5px] font-medium text-[var(--muted)] tabular">
+                <span className="absolute left-0">{fmtTimeIst(hypnoStart)}</span>
+                {hypnoTicks.map((t, i) => (
+                  <span key={i} className="absolute -translate-x-1/2" style={{ left: `${t.pct}%` }}>{t.label}</span>
+                ))}
+                <span className="absolute right-0">{fmtTimeIst(hypnoEnd)}</span>
+              </div>
+            </div>
+
+            {/* Collapsed-by-default stage totals subtab */}
+            <div className={`acc-wrap ${sleepStagesOpen ? "open" : ""}`}>
+              <div className="acc-inner">
+                <div className="grid grid-cols-4 gap-1.5 pt-1 text-[9.5px] tabular text-center">
+                  <div className="fh-soft rounded-xl py-1.5 px-1">
+                    <div className="text-[var(--muted)]">Deep</div>
+                    <strong style={{ color: "var(--deep)" }}>{fmtHoursMin(sl.deep_min)}</strong>
+                  </div>
+                  <div className="fh-soft rounded-xl py-1.5 px-1">
+                    <div className="text-[var(--muted)]">REM</div>
+                    <strong style={{ color: "var(--rem)" }}>{fmtHoursMin(sl.rem_min)}</strong>
+                  </div>
+                  <div className="fh-soft rounded-xl py-1.5 px-1">
+                    <div className="text-[var(--muted)]">Light</div>
+                    <strong style={{ color: "var(--light)" }}>{fmtHoursMin(sl.light_min)}</strong>
+                  </div>
+                  <div className="fh-soft rounded-xl py-1.5 px-1">
+                    <div className="text-[var(--muted)]">Awake</div>
+                    <strong style={{ color: "var(--awake)" }}>{sl.awake_min}m</strong>
+                  </div>
+                </div>
+              </div>
             </div>
           </>
         ) : (

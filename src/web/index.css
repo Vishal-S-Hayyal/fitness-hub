@@ -107,11 +107,24 @@ html, body {
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
+:root {
+  --ios-ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 button {
-  transition: transform 0.12s ease, opacity 0.15s ease;
+  transition: transform 0.16s var(--ios-ease), opacity 0.18s var(--ios-ease);
 }
 button:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
+}
+
+/* Subtle iOS / Bevel page entrance */
+@keyframes iosPageIn {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.ios-page {
+  animation: iosPageIn 0.26s var(--ios-ease) both;
 }
 
 /* Solid Rising-Fill 3D Icon Orbs */
@@ -170,7 +183,7 @@ html.dark .nav-pill {
   padding: 8px 14px calc(12px + env(safe-area-inset-bottom, 0px));
   pointer-events: none;
   z-index: 30;
-  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  transition: transform 0.28s var(--ios-ease), opacity 0.22s var(--ios-ease);
   will-change: transform, opacity;
 }
 .fh-bottom-nav.nav-hide {
@@ -178,31 +191,31 @@ html.dark .nav-pill {
   opacity: 0;
 }
 
-/* Shrink & Minimize V Profile Popover anchored to V badge */
+/* iOS / Bevel Popover anchored softly to V badge */
 .fh-v-popover {
   transform: translate3d(-50%, 0, 0) scale(1);
   opacity: 1;
-  transform-origin: calc(100% - 28px) -22px;
-  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  transform-origin: calc(100% - 28px) -14px;
+  transition: transform 0.28s var(--ios-ease), opacity 0.22s var(--ios-ease);
   will-change: transform, opacity;
 }
 .fh-v-popover.v-closed {
-  transform: translate3d(-50%, -22px, 0) scale(0.08);
+  transform: translate3d(-50%, -8px, 0) scale(0.94);
   opacity: 0;
-  transition: transform 0.34s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.16s ease 0.16s;
+  transition: transform 0.2s var(--ios-ease), opacity 0.16s var(--ios-ease);
   pointer-events: none !important;
 }
 .fh-v-popover.v-closed .fh-v-popover-inner {
   pointer-events: none !important;
 }
 
-/* Smooth CSS grid-row accordions */
+/* Smooth iOS-style grid-row accordions */
 .acc-wrap {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
   pointer-events: none;
-  transition: grid-template-rows 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+  transition: grid-template-rows 0.3s var(--ios-ease), opacity 0.22s var(--ios-ease);
 }
 .acc-wrap.open {
   grid-template-rows: 1fr;
@@ -212,6 +225,13 @@ html.dark .nav-pill {
 .acc-inner {
   overflow: hidden;
   min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ios-page, .fh-bottom-nav, .fh-v-popover, .acc-wrap, button {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 .coach-md table {

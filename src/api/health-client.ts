@@ -195,7 +195,7 @@ export async function createHydrationLog(
             endTime,
             endUtcOffset: IST_OFFSET_STR
           },
-          volume: { milliliters }
+          amountConsumed: { milliliters, userProvidedUnit: "MILLILITER" }
         }
       })
     }
