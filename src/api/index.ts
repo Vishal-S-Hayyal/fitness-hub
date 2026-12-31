@@ -112,7 +112,7 @@ app.get("/api/today", async (c) => {
       getGoals(c.env),
       c.env.DB.prepare("SELECT * FROM daily_activity WHERE date = ?").bind(date).first(),
       c.env.DB.prepare("SELECT * FROM daily_custom_scores WHERE date = ?").bind(date).first(),
-      c.env.DB.prepare("SELECT * FROM sleep_sessions WHERE date = ? ORDER BY duration_min DESC LIMIT 1").bind(date).first(),
+      c.env.DB.prepare("SELECT * FROM sleep_sessions WHERE date = ? ORDER BY (deep_min + rem_min + light_min) DESC, duration_min DESC LIMIT 1").bind(date).first(),
       c.env.DB.prepare("SELECT * FROM vitals_daily WHERE date = ?").bind(date).first(),
       c.env.DB.prepare("SELECT * FROM nutrition_logs WHERE date = ? ORDER BY start_time DESC").bind(date).all(),
       c.env.DB.prepare("SELECT * FROM hydration_logs WHERE date = ? ORDER BY start_time DESC").bind(date).all(),
@@ -143,7 +143,7 @@ app.get("/api/sleep", async (c) => {
   const days = Math.min(90, Math.max(7, Number(c.req.query("days") || 30)));
   const start = shiftDateYmd(getISTParts().dateStr, -days + 1);
   const rows = await c.env.DB.prepare(
-    "SELECT * FROM sleep_sessions WHERE date >= ? ORDER BY date DESC, duration_min DESC"
+    "SELECT * FROM sleep_sessions WHERE date >= ? ORDER BY date DESC, (deep_min + rem_min + light_min) DESC, duration_min DESC"
   ).bind(start).all();
   return c.json({ days, sessions: rows.results || [] });
 });
@@ -319,6 +319,53 @@ app.get("/api/plan", async (c) => {
     c.env.DB.prepare("SELECT * FROM coach_rules ORDER BY id").all()
   ]);
   return c.json({ goals, plans: plans.results || [], rules: rules.results || [] });
+});
+
+const GUIDE_FALLBACK: Record<number, { split_name: string; url: string }> = {
+  1: { split_name: "Upper", url: "/guides/upper.jpg" },
+  2: { split_name: "Lower", url: "/guides/lower.jpg" },
+  3: { split_name: "Pull",  url: "/guides/pull.jpg" },
+  4: { split_name: "Push",  url: "/guides/push.jpg" },
+  5: { split_name: "Legs",  url: "/guides/legs.jpg" }
+};
+
+app.get("/api/guides", async (c) => {
+  const rows = await c.env.DB.prepare(
+    "SELECT day_order, split_name, mime_type, updated_at FROM workout_guides ORDER BY day_order"
+  ).all<{ day_order: number; split_name: string; mime_type: string; updated_at: string }>().catch(() => ({ results: [] }));
+  const d1Map = new Map((rows.results || []).map((r) => [r.day_order, r]));
+  const guides = [1, 2, 3, 4, 5].map((dayOrder) => {
+    const row = d1Map.get(dayOrder);
+    return {
+      day_order: dayOrder,
+      split_name: row?.split_name || GUIDE_FALLBACK[dayOrder].split_name,
+      source: row ? "d1" : "asset",
+      url: GUIDE_FALLBACK[dayOrder].url,
+      updated_at: row?.updated_at || null
+    };
+  });
+  return c.json({ guides });
+});
+
+app.get("/api/guides/:dayOrder", async (c) => {
+  const dayOrder = Number(c.req.param("dayOrder"));
+  if (!GUIDE_FALLBACK[dayOrder]) return c.json({ error: "Invalid dayOrder (expected 1-5)" }, 400);
+  const row = await c.env.DB.prepare(
+    "SELECT day_order, split_name, mime_type, image_data_url, updated_at FROM workout_guides WHERE day_order = ?"
+  ).bind(dayOrder).first<{
+    day_order: number; split_name: string; mime_type: string; image_data_url: string; updated_at: string;
+  }>().catch(() => null);
+  if (row) {
+    return c.json({ ...row, source: "d1", fallbackUrl: GUIDE_FALLBACK[dayOrder].url });
+  }
+  return c.json({
+    day_order: dayOrder,
+    split_name: GUIDE_FALLBACK[dayOrder].split_name,
+    mime_type: "image/jpeg",
+    image_data_url: null,
+    url: GUIDE_FALLBACK[dayOrder].url,
+    source: "asset"
+  });
 });
 
 const goalsPatchSchema = z.object({

@@ -451,8 +451,13 @@ export async function runIncrementalSync(
   }
   for (const dp of tempRes.dataPoints) {
     const d = dpDate(dp, "dailySleepTemperatureDerivations");
-    const v = extractNumber(dp, ["dailySleepTemperatureDerivations.nightlyTemperatureCelsius", "dailySleepTemperatureDerivations.temperatureCelsius", "deltaCelsius"]);
-    if (d && v !== null) ensureVit(d).temp = Number(v.toFixed(2));
+    const nightly = extractNumber(dp, ["dailySleepTemperatureDerivations.nightlyTemperatureCelsius", "nightlyTemperatureCelsius"]);
+    const base = extractNumber(dp, ["dailySleepTemperatureDerivations.baselineTemperatureCelsius", "baselineTemperatureCelsius"]);
+    const delta =
+      nightly !== null && base !== null
+        ? Number((nightly - base).toFixed(2))
+        : extractNumber(dp, ["deltaCelsius", "dailySleepTemperatureDerivations.deltaCelsius"]);
+    if (d && delta !== null) ensureVit(d).temp = Number(delta.toFixed(2));
   }
 
   for (const [date, v] of vitMap.entries()) {
