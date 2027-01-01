@@ -585,6 +585,12 @@ app.get("/api/coach/memory", async (c) => {
   return c.json({ memory });
 });
 
+app.post("/api/coach/reset", async (c) => {
+  await c.env.DB.prepare("DELETE FROM chat_messages").run();
+  await c.env.DB.prepare("DELETE FROM coach_memory").run().catch(() => {});
+  return c.json({ reset: true });
+});
+
 app.post("/api/coach/chat", async (c) => {
   const body = z.object({
     message: z.string().min(1).max(2000),

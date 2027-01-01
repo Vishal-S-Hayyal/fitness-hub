@@ -599,6 +599,8 @@ export default function CoachPage({
   });
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [lastModelUsed, setLastModelUsed] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [img, setImg] = useState<{ base64: string; mimeType: string; name: string; dataUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
@@ -1006,6 +1008,29 @@ export default function CoachPage({
     }
   };
 
+  const handleResetChat = async () => {
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+    if (resetting) return;
+    setResetting(true);
+    setError(null);
+    try {
+      await apiFetch("/api/coach/reset", { method: "POST" });
+      setMessages([]);
+      setDupWarnById({});
+      setLastModelUsed(null);
+      setConfirmReset(false);
+      setLiveOpen(false);
+      localStorage.removeItem(PENDING_KEY);
+    } catch (e) {
+      setError(formatCoachError(e, "Could not reset chat"));
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const liveKcal = liveMeals.reduce((s, m) => s + (Number(m.calories_kcal) || 0), 0);
   const liveProt = liveMeals.reduce((s, m) => s + (Number(m.protein_g) || 0), 0);
 
@@ -1070,6 +1095,21 @@ export default function CoachPage({
                   );
                 })
               )}
+              <div className="pt-2 border-t border-[var(--border)] flex justify-end">
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={handleResetChat}
+                  onBlur={() => setConfirmReset(false)}
+                  className={`px-3 py-1 rounded-full text-[11.5px] font-semibold cursor-pointer border-0 disabled:opacity-50 ${
+                    confirmReset
+                      ? "bg-[var(--rose)] text-white"
+                      : "fh-soft text-[var(--muted)] hover:text-[var(--rose)]"
+                  }`}
+                >
+                  {resetting ? "Clearing…" : confirmReset ? "Tap again to clear chat & memory" : "Clear chat & start fresh"}
+                </button>
+              </div>
             </div>
           )}
         </div>
