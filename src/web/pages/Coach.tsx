@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, Check, Send, Sparkles } from "lucide-react";
+import { Camera, Check, Mic, MicOff, Send, Sparkles } from "lucide-react";
 import { apiFetch } from "../lib/api";
 
 interface ChatMsg {
@@ -343,9 +343,12 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const [img, setImg] = useState<{ base64: string; mimeType: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const initialScrolledRef = useRef(false);
+  const recRef = useRef<{ stop: () => void } | null>(null);
+  const voiceBaseRef = useRef("");
 
   const scrollToBottom = (instant: boolean) => {
     window.requestAnimationFrame(() => {
@@ -372,10 +375,83 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   useEffect(() => {
     initialScrolledRef.current = false;
     load(true);
+    return () => {
+      try { recRef.current?.stop(); } catch { /* ignore */ }
+    };
   }, []);
   useEffect(() => {
     if (sending) scrollToBottom(false);
   }, [sending]);
+
+  const toggleMic = () => {
+    if (listening && recRef.current) {
+      try { recRef.current.stop(); } catch { /* ignore */ }
+      setListening(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onresult: ((ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+        onerror: ((ev: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onresult: ((ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+        onerror: ((ev: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SR) {
+      setError("Voice input isn't supported in this browser. Try Chrome on Android or desktop.");
+      return;
+    }
+    setError(null);
+    voiceBaseRef.current = input.trim() ? `${input.trim()} ` : "";
+    const rec = new SR();
+    rec.lang = "en-IN";
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.onresult = (ev) => {
+      let finalTxt = "";
+      let interimTxt = "";
+      for (let i = 0; i < ev.results.length; i++) {
+        const res = ev.results[i];
+        const t = res[0]?.transcript || "";
+        if (res.isFinal) finalTxt += t;
+        else interimTxt += t;
+      }
+      setInput(`${voiceBaseRef.current}${finalTxt}${interimTxt}`.trimStart());
+    };
+    rec.onerror = (ev) => {
+      if (ev.error && ev.error !== "no-speech" && ev.error !== "aborted") {
+        setError(ev.error === "not-allowed" ? "Microphone permission denied. Allow mic access in browser settings." : `Voice error: ${ev.error}`);
+      }
+      setListening(false);
+    };
+    rec.onend = () => {
+      setListening(false);
+      recRef.current = null;
+    };
+    recRef.current = rec;
+    try {
+      rec.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      setError("Could not start microphone.");
+    }
+  };
 
   const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -393,6 +469,10 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   const send = async () => {
     const text = input.trim();
     if (!text || sending) return;
+    if (listening && recRef.current) {
+      try { recRef.current.stop(); } catch { /* ignore */ }
+      setListening(false);
+    }
     setSending(true);
     setError(null);
     setInput("");
@@ -419,6 +499,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   };
 
   const confirmDraft = async (msgId: number, editedDraft: CoachDraft) => {
+    if (confirmingId === msgId) return;
     setConfirmingId(msgId);
     setError(null);
     try {
@@ -426,10 +507,15 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
         method: "POST",
         body: JSON.stringify({ draft: editedDraft })
       });
+      setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, confirmed: 1 } : m)));
       load(false);
       onLogged();
     } catch (err) {
-      setError(formatCoachError(err, "Could not confirm & save"));
+      const msg = formatCoachError(err, "Could not confirm & save");
+      if (msg.toLowerCase().includes("already confirmed") || msg.includes("409")) {
+        setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, confirmed: 1 } : m)));
+      }
+      setError(msg);
     } finally {
       setConfirmingId(null);
     }
@@ -529,9 +615,24 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
-            placeholder="Message coach…"
-            className="flex-1 h-11 px-4 rounded-full border border-[var(--border)] bg-[var(--card)] text-[14px] focus:outline-none focus:border-[var(--accent)]"
+            placeholder={listening ? "Listening…" : "Message coach…"}
+            className={`flex-1 min-w-0 h-11 px-4 rounded-full border bg-[var(--card)] text-[14px] focus:outline-none transition-colors ${
+              listening ? "border-[var(--rose)] ring-2 ring-[var(--rose)]/25" : "border-[var(--border)] focus:border-[var(--accent)]"
+            }`}
           />
+          <button
+            type="button"
+            onClick={toggleMic}
+            className={`w-11 h-11 rounded-full border inline-flex items-center justify-center shrink-0 cursor-pointer transition-all ${
+              listening
+                ? "border-[var(--rose)] bg-[var(--rose)] text-white animate-pulse"
+                : "border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--accent)]"
+            }`}
+            title={listening ? "Stop listening" : "Voice input"}
+            aria-label={listening ? "Stop voice input" : "Start voice input"}
+          >
+            {listening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+          </button>
           <button
             onClick={send}
             disabled={sending || !input.trim()}

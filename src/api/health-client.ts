@@ -252,7 +252,8 @@ export async function createHydrationLog(
   if ("error" in res) {
     throw new Error(`Google Health hydration write failed (${res.error.status}): ${res.error.message}`);
   }
-  const id = String(res.data.name || res.data.id || `hyd_${Date.now()}`);
+  const d = res.data as { dataPointName?: string; name?: string; id?: string };
+  const id = String(d.dataPointName || d.name || d.id || `hyd_${Date.now()}`);
   return { id, startTime, endTime };
 }
 
@@ -326,7 +327,8 @@ export async function createMealLog(
   if ("error" in res) {
     throw new Error(`Google Health meal write failed (${res.error.status}): ${res.error.message}`);
   }
-  const id = String(res.data.name || res.data.id || `meal_${Date.now()}`);
+  const d = res.data as { dataPointName?: string; name?: string; id?: string };
+  const id = String(d.dataPointName || d.name || d.id || `meal_${Date.now()}`);
   return { id, startTime, endTime };
 }
 
@@ -384,7 +386,8 @@ export async function createWorkoutLog(
   if ("error" in res) {
     throw new Error(`Google Health workout write failed (${res.error.status}): ${res.error.message}`);
   }
-  return { id: String(res.data.name || res.data.id || `wo_${Date.now()}`), startTime, endTime };
+  const wd = res.data as { dataPointName?: string; name?: string; id?: string };
+  return { id: String(wd.dataPointName || wd.name || wd.id || `wo_${Date.now()}`), startTime, endTime };
 }
 
 export async function createBodyMetricsLog(
@@ -395,7 +398,7 @@ export async function createBodyMetricsLog(
 ): Promise<{ weightId?: string; bodyFatId?: string }> {
   const out: { weightId?: string; bodyFatId?: string } = {};
   if (weightKg && weightKg > 0) {
-    const res = await healthRequest<{ name?: string; id?: string }>(
+    const res = await healthRequest<{ dataPointName?: string; name?: string; id?: string }>(
       accessToken,
       "/dataTypes/weight/dataPoints",
       {
@@ -411,10 +414,10 @@ export async function createBodyMetricsLog(
     if ("error" in res) {
       throw new Error(`Google Health weight write failed (${res.error.status}): ${res.error.message}`);
     }
-    out.weightId = String(res.data.name || res.data.id || `wt_${Date.now()}`);
+    out.weightId = String(res.data.dataPointName || res.data.name || res.data.id || `wt_${Date.now()}`);
   }
   if (bodyFatPct && bodyFatPct > 0) {
-    const res = await healthRequest<{ name?: string; id?: string }>(
+    const res = await healthRequest<{ dataPointName?: string; name?: string; id?: string }>(
       accessToken,
       "/dataTypes/body-fat/dataPoints",
       {
@@ -430,7 +433,7 @@ export async function createBodyMetricsLog(
     if ("error" in res) {
       throw new Error(`Google Health body-fat write failed (${res.error.status}): ${res.error.message}`);
     }
-    out.bodyFatId = String(res.data.name || res.data.id || `bf_${Date.now()}`);
+    out.bodyFatId = String(res.data.dataPointName || res.data.name || res.data.id || `bf_${Date.now()}`);
   }
   return out;
 }

@@ -490,61 +490,86 @@ app.post("/api/coach/confirm/:messageId", async (c) => {
   if (!row || !row.draft_json) return c.json({ error: "No pending draft found for this message." }, 404);
   if (row.confirmed === 1) return c.json({ error: "Already confirmed & saved." }, 409);
 
+  // Atomic claim prevents double-clicks / concurrent requests from writing duplicates
+  const claim = await c.env.DB.prepare(
+    "UPDATE chat_messages SET confirmed = 1 WHERE id = ? AND confirmed = 0"
+  ).bind(messageId).run();
+  if (!claim.meta.changes) {
+    return c.json({ error: "Already confirmed & saved." }, 409);
+  }
+
   const body = (await c.req.json().catch(() => ({}))) as { draft?: CoachDraft };
   const draft = (body.draft && body.draft.type ? body.draft : JSON.parse(row.draft_json)) as CoachDraft;
   const saved: string[] = [];
   const today = getISTParts().dateStr;
+  let wroteAny = false;
 
-  if (draft.type === "logs") {
-    const tokenRes = await getValidGoogleAccessToken(c.env);
-    if ("error" in tokenRes) return c.json({ error: tokenRes.error }, tokenRes.status as 401 | 500);
+  try {
+    if (draft.type === "logs") {
+      const tokenRes = await getValidGoogleAccessToken(c.env);
+      if ("error" in tokenRes) {
+        await c.env.DB.prepare("UPDATE chat_messages SET confirmed = 0 WHERE id = ?").bind(messageId).run();
+        return c.json({ error: tokenRes.error }, tokenRes.status as 401 | 500);
+      }
 
-    for (const m of draft.meals || []) {
-      const created = await createMealLog(tokenRes.token, m);
+      for (const m of draft.meals || []) {
+        const created = await createMealLog(tokenRes.token, m);
+        wroteAny = true;
+        await c.env.DB.prepare(
+          `INSERT OR REPLACE INTO nutrition_logs (id, date, start_time, end_time, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'chat', ?)`
+        ).bind(
+          created.id, today, created.startTime, created.endTime,
+          m.mealType, m.mealName, Math.round(m.caloriesKcal), m.proteinGrams, m.carbsGrams, m.fatGrams, m.fiberGrams, new Date().toISOString()
+        ).run();
+        saved.push(`Meal: ${m.mealName}`);
+      }
+      for (const h of draft.hydration || []) {
+        const created = await createHydrationLog(tokenRes.token, h.volumeMl);
+        wroteAny = true;
+        await c.env.DB.prepare(
+          "INSERT OR REPLACE INTO hydration_logs (id, date, start_time, end_time, volume_ml, drink_type, source, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'chat', ?)"
+        ).bind(created.id, today, created.startTime, created.endTime, h.volumeMl, h.drinkType || "water", new Date().toISOString()).run();
+        saved.push(`Water: ${h.volumeMl} ml`);
+      }
+      for (const w of draft.workouts || []) {
+        const created = await createWorkoutLog(tokenRes.token, w.name, w.exerciseType || "STRENGTH_TRAINING", w.durationMin || 45, w.notes);
+        wroteAny = true;
+        await c.env.DB.prepare(
+          "INSERT OR REPLACE INTO workouts (id, date, name, exercise_type, start_time, end_time, duration_min, active_kcal, has_gps, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)"
+        ).bind(created.id, today, w.name, w.exerciseType || "STRENGTH_TRAINING", created.startTime, created.endTime, w.durationMin || 45, w.notes || null, new Date().toISOString()).run();
+        saved.push(`Workout: ${w.name}`);
+      }
+      await recomputeCustomScores(c.env, [today]);
+    } else if (draft.type === "plan_update" && draft.planUpdate) {
+      const pu = draft.planUpdate;
+      const planRow = await c.env.DB.prepare("SELECT * FROM workout_plans WHERE day_of_week = ?").bind(pu.dayOfWeek).first<{
+        id: number; exercises_json: string;
+      }>();
+      if (!planRow) {
+        await c.env.DB.prepare("UPDATE chat_messages SET confirmed = 0 WHERE id = ?").bind(messageId).run();
+        return c.json({ error: `Day not found: ${pu.dayOfWeek}` }, 404);
+      }
+      let exercises = JSON.parse(planRow.exercises_json) as Array<{ name: string; weightNote: string; status: string }>;
+      if (pu.removeExerciseName) {
+        exercises = exercises.filter((e) => !e.name.toLowerCase().includes(pu.removeExerciseName!.toLowerCase()));
+      }
+      if (pu.addExercise) {
+        exercises.push(pu.addExercise);
+      }
       await c.env.DB.prepare(
-        `INSERT INTO nutrition_logs (id, date, start_time, end_time, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'chat', ?)`
-      ).bind(
-        created.id, today, created.startTime, created.endTime,
-        m.mealType, m.mealName, Math.round(m.caloriesKcal), m.proteinGrams, m.carbsGrams, m.fatGrams, m.fiberGrams, new Date().toISOString()
-      ).run();
-      saved.push(`Meal: ${m.mealName}`);
+        "UPDATE workout_plans SET exercises_json=?, updated_by='coach', updated_at=? WHERE id=?"
+      ).bind(JSON.stringify(exercises), new Date().toISOString(), planRow.id).run();
+      wroteAny = true;
+      saved.push(`Updated ${pu.dayOfWeek} workout plan`);
     }
-    for (const h of draft.hydration || []) {
-      const created = await createHydrationLog(tokenRes.token, h.volumeMl);
-      await c.env.DB.prepare(
-        "INSERT INTO hydration_logs (id, date, start_time, end_time, volume_ml, drink_type, source, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'chat', ?)"
-      ).bind(created.id, today, created.startTime, created.endTime, h.volumeMl, h.drinkType || "water", new Date().toISOString()).run();
-      saved.push(`Water: ${h.volumeMl} ml`);
+  } catch (err) {
+    if (!wroteAny) {
+      await c.env.DB.prepare("UPDATE chat_messages SET confirmed = 0 WHERE id = ?").bind(messageId).run();
     }
-    for (const w of draft.workouts || []) {
-      const created = await createWorkoutLog(tokenRes.token, w.name, w.exerciseType || "STRENGTH_TRAINING", w.durationMin || 45, w.notes);
-      await c.env.DB.prepare(
-        "INSERT INTO workouts (id, date, name, exercise_type, start_time, end_time, duration_min, active_kcal, has_gps, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)"
-      ).bind(created.id, today, w.name, w.exerciseType || "STRENGTH_TRAINING", created.startTime, created.endTime, w.durationMin || 45, w.notes || null, new Date().toISOString()).run();
-      saved.push(`Workout: ${w.name}`);
-    }
-    await recomputeCustomScores(c.env, [today]);
-  } else if (draft.type === "plan_update" && draft.planUpdate) {
-    const pu = draft.planUpdate;
-    const planRow = await c.env.DB.prepare("SELECT * FROM workout_plans WHERE day_of_week = ?").bind(pu.dayOfWeek).first<{
-      id: number; exercises_json: string;
-    }>();
-    if (!planRow) return c.json({ error: `Day not found: ${pu.dayOfWeek}` }, 404);
-    let exercises = JSON.parse(planRow.exercises_json) as Array<{ name: string; weightNote: string; status: string }>;
-    if (pu.removeExerciseName) {
-      exercises = exercises.filter((e) => !e.name.toLowerCase().includes(pu.removeExerciseName!.toLowerCase()));
-    }
-    if (pu.addExercise) {
-      exercises.push(pu.addExercise);
-    }
-    await c.env.DB.prepare(
-      "UPDATE workout_plans SET exercises_json=?, updated_by='coach', updated_at=? WHERE id=?"
-    ).bind(JSON.stringify(exercises), new Date().toISOString(), planRow.id).run();
-    saved.push(`Updated ${pu.dayOfWeek} workout plan`);
+    throw err;
   }
 
-  await c.env.DB.prepare("UPDATE chat_messages SET confirmed = 1 WHERE id = ?").bind(messageId).run();
   return c.json({ confirmed: true, saved });
 });
 

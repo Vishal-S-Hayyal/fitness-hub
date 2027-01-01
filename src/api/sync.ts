@@ -267,20 +267,29 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
     return d < startDate;
   };
 
+  const hotOnly = triggerType !== "backfill" && lookbackDays <= 2;
+  const emptyListRes = {
+    dataPoints: [] as Array<Record<string, unknown>>,
+    truncated: false,
+    error: undefined as undefined | { endpoint: string; status: number }
+  };
+
   const [sleepRes, exerciseRes, nutRes, hydRes, rhrRes, hrvRes, spo2Res, respRes, vo2Res, tempRes, wtRes, bfRes, hrRes] =
     await Promise.all([
-      fetchReconcilePaginated(accessToken, "sleep", `sleep.interval.end_time >= "${startIso}" AND sleep.interval.end_time < "${endIso}"`, 25, sleepMaxPages),
+      hotOnly
+        ? Promise.resolve(emptyListRes)
+        : fetchReconcilePaginated(accessToken, "sleep", `sleep.interval.end_time >= "${startIso}" AND sleep.interval.end_time < "${endIso}"`, 25, sleepMaxPages),
       fetchReconcilePaginated(accessToken, "exercise", `exercise.interval.civil_start_time >= "${startDate}" AND exercise.interval.civil_start_time < "${endDateExclusive}"`, 25, exMaxPages),
       fetchReconcilePaginated(accessToken, "nutrition-log", undefined, 100, logMaxPages, (dp) => stopBeforeStartDate(dp, "nutritionLog")),
       fetchReconcilePaginated(accessToken, "hydration-log", undefined, 100, logMaxPages, (dp) => stopBeforeStartDate(dp, "hydrationLog")),
-      fetchReconcilePaginated(accessToken, "daily-resting-heart-rate", undefined, 100, vitalsMaxPages),
-      fetchReconcilePaginated(accessToken, "daily-heart-rate-variability", undefined, 100, vitalsMaxPages),
-      fetchReconcilePaginated(accessToken, "daily-oxygen-saturation", undefined, 100, vitalsMaxPages),
-      fetchReconcilePaginated(accessToken, "daily-respiratory-rate", undefined, 100, vitalsMaxPages),
-      fetchReconcilePaginated(accessToken, "daily-vo2-max", undefined, 100, vitalsMaxPages),
-      fetchReconcilePaginated(accessToken, "daily-sleep-temperature-derivations", undefined, 100, vitalsMaxPages),
-      fetchReconcilePaginated(accessToken, "weight", undefined, 100, 3),
-      fetchReconcilePaginated(accessToken, "body-fat", undefined, 100, 3),
+      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-resting-heart-rate", undefined, 100, vitalsMaxPages),
+      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-heart-rate-variability", undefined, 100, vitalsMaxPages),
+      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-oxygen-saturation", undefined, 100, vitalsMaxPages),
+      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-respiratory-rate", undefined, 100, vitalsMaxPages),
+      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-vo2-max", undefined, 100, vitalsMaxPages),
+      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-sleep-temperature-derivations", undefined, 100, vitalsMaxPages),
+      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "weight", undefined, 100, 3),
+      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "body-fat", undefined, 100, 3),
       fetchReconcilePaginated(accessToken, "heart-rate", `heart_rate.sample_time.physical_time >= "${hrStartIso}" AND heart_rate.sample_time.physical_time < "${endIso}"`, 1000, triggerType === "backfill" ? 6 : 3)
     ]);
 
@@ -463,6 +472,20 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
        updated_at=excluded.updated_at`
   );
   const nutBatch: D1PreparedStatement[] = [];
+  const nutDedupeStmt = env.DB.prepare(
+    `DELETE FROM nutrition_logs
+     WHERE source IN ('chat', 'manual')
+       AND id != ?
+       AND date = ?
+       AND (
+         start_time = ?
+         OR (
+           LOWER(TRIM(meal_name)) = LOWER(TRIM(?))
+           AND ABS(calories_kcal - ?) <= 5
+           AND ABS(strftime('%s', start_time) - strftime('%s', ?)) <= 300
+         )
+       )`
+  );
   for (const dp of nutRes.dataPoints) {
     const nl = (dp.nutritionLog as Record<string, unknown>) || dp;
     const interval = (nl.interval as Record<string, unknown>) || {};
@@ -473,16 +496,18 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
     if (date < startDate) continue;
     const id = String(dp.dataPointName || dp.name || dp.id || `nut_${startTime}`);
     touchedDates.add(date);
+    const mealName = String(nl.foodDisplayName || "Meal");
     const kcal = Math.round(extractNumber(nl, ["energy.kcal", "calories.kcal", "calories"]) ?? 0);
     const carbs = extractNumber(nl, ["totalCarbohydrate.grams", "carbsGrams"]) ?? 0;
     const fat = extractNumber(nl, ["totalFat.grams", "fatGrams"]) ?? 0;
     const protein = getNutrientGrams(dp, ["PROTEIN"]);
     const fiber = getNutrientGrams(dp, ["DIETARY_FIBER", "FIBER"]);
-    nutBatch.push(nutStmt.bind(id, date, startTime, endTime, String(nl.mealType || "SNACK"), String(nl.foodDisplayName || "Meal"), kcal, protein, carbs, fat, fiber, nowIso));
+    nutBatch.push(nutDedupeStmt.bind(id, date, startTime, mealName, kcal, startTime));
+    nutBatch.push(nutStmt.bind(id, date, startTime, endTime, String(nl.mealType || "SNACK"), mealName, kcal, protein, carbs, fat, fiber, nowIso));
   }
   if (nutBatch.length > 0) {
     await flushBatch(env.DB, nutBatch);
-    rowsUpserted += nutBatch.length;
+    rowsUpserted += Math.floor(nutBatch.length / 2);
   }
 
   // Hydration logs (batched)
@@ -490,6 +515,16 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
     `INSERT INTO hydration_logs (id, date, start_time, end_time, volume_ml, drink_type, source, updated_at)
      VALUES (?, ?, ?, ?, ?, 'water', 'google_sync', ?)
      ON CONFLICT(id) DO UPDATE SET volume_ml=excluded.volume_ml, updated_at=excluded.updated_at`
+  );
+  const hydDedupeStmt = env.DB.prepare(
+    `DELETE FROM hydration_logs
+     WHERE source IN ('chat', 'manual')
+       AND id != ?
+       AND date = ?
+       AND (
+         start_time = ?
+         OR (volume_ml = ? AND ABS(strftime('%s', start_time) - strftime('%s', ?)) <= 300)
+       )`
   );
   const hydBatch: D1PreparedStatement[] = [];
   for (const dp of hydRes.dataPoints) {
@@ -506,11 +541,12 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
     const liters = extractNumber(hl, ["volume.liters", "amountConsumed.liters"]);
     const ml = Math.round(mlDirect ?? (liters !== null ? liters * 1000 : 0));
     if (ml <= 0) continue;
+    hydBatch.push(hydDedupeStmt.bind(id, date, startTime, ml, startTime));
     hydBatch.push(hydStmt.bind(id, date, startTime, endTime, ml, nowIso));
   }
   if (hydBatch.length > 0) {
     await flushBatch(env.DB, hydBatch);
-    rowsUpserted += hydBatch.length;
+    rowsUpserted += Math.floor(hydBatch.length / 2);
   }
 
   // Daily vitals merge map (robust date & value extraction for v4)
@@ -650,16 +686,20 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
   );
   const metricStates: Array<[string, number, boolean]> = [
     ["daily_activity", stepsRes.rollupDataPoints.length, stepsRes.truncated || distRes.truncated || activeBurnRes.truncated || totalCalRes.truncated],
-    ["sleep", sleepRes.dataPoints.length, sleepRes.truncated || Boolean(sleepRes.error)],
     ["workouts", exerciseRes.dataPoints.length, exerciseRes.truncated || Boolean(exerciseRes.error)],
     ["nutrition", nutRes.dataPoints.length, nutRes.truncated || Boolean(nutRes.error)],
     ["hydration", hydRes.dataPoints.length, hydRes.truncated || Boolean(hydRes.error)],
-    ["vitals", rhrRes.dataPoints.length + hrvRes.dataPoints.length, rhrRes.truncated || hrvRes.truncated || spo2Res.truncated],
-    ["body_metrics", wtRes.dataPoints.length + bfRes.dataPoints.length, wtRes.truncated || bfRes.truncated],
     ["heart_rate", hrRes.dataPoints.length, hrRes.truncated || Boolean(hrRes.error)]
   ];
+  if (!hotOnly) {
+    metricStates.push(
+      ["sleep", sleepRes.dataPoints.length, sleepRes.truncated || Boolean(sleepRes.error)],
+      ["vitals", rhrRes.dataPoints.length + hrvRes.dataPoints.length, rhrRes.truncated || hrvRes.truncated || spo2Res.truncated],
+      ["body_metrics", wtRes.dataPoints.length + bfRes.dataPoints.length, wtRes.truncated || bfRes.truncated]
+    );
+  }
   await env.DB.batch([
-    stateStmt.bind("all", istToday, status === "error" ? null : finishedAt, errors.join(" | ").slice(0, 400) || `OK (${lookbackDays}d)`),
+    stateStmt.bind("all", istToday, status === "error" ? null : finishedAt, errors.join(" | ").slice(0, 400) || `OK (${hotOnly ? "hot " : ""}${lookbackDays}d)`),
     ...metricStates.map(([name, cnt, trunc]) =>
       stateStmt.bind(name, istToday, finishedAt, `${cnt} rows (${lookbackDays}d)${trunc ? " [truncated]" : ""}`)
     )
