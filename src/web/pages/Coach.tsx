@@ -1040,24 +1040,45 @@ export default function CoachPage({
           className="rounded-2xl border border-[var(--border)] shadow-md overflow-hidden"
           style={{ background: "var(--card)" }}
         >
-          <button
-            type="button"
-            onClick={() => { setLiveOpen((v) => !v); if (!liveOpen) loadLiveMeals(); }}
-            className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left bg-transparent border-0 cursor-pointer"
-          >
-            <div className="flex items-center gap-2 min-w-0 text-[12.5px] tabular">
-              <span className="w-2 h-2 rounded-full bg-[var(--teal)] shrink-0" />
-              <span className="font-bold text-[var(--text)] truncate">
-                Today: {Math.round(liveKcal).toLocaleString()} kcal
+          <div className="w-full px-3.5 py-2 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => { setLiveOpen((v) => !v); if (!liveOpen) loadLiveMeals(); }}
+              className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left bg-transparent border-0 p-0 cursor-pointer"
+            >
+              <div className="flex items-center gap-2 min-w-0 text-[12.5px] tabular">
+                <span className="w-2 h-2 rounded-full bg-[var(--teal)] shrink-0" />
+                <span className="font-bold text-[var(--text)] truncate">
+                  Today: {Math.round(liveKcal).toLocaleString()} kcal
+                </span>
+                <span className="text-[var(--muted)] truncate">
+                  · {liveMeals.length} {liveMeals.length === 1 ? "meal" : "meals"} · {Math.round(liveProt)}g P
+                </span>
+              </div>
+              <span className="text-[var(--muted)] shrink-0">
+                {liveOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               </span>
-              <span className="text-[var(--muted)] truncate">
-                · {liveMeals.length} {liveMeals.length === 1 ? "meal" : "meals"} · {Math.round(liveProt)}g P
-              </span>
-            </div>
-            <span className="text-[var(--muted)] shrink-0">
-              {liveOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </span>
-          </button>
+            </button>
+
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleResetChat();
+              }}
+              onBlur={() => setConfirmReset(false)}
+              className={`shrink-0 rounded-full border-0 cursor-pointer inline-flex items-center justify-center gap-1 disabled:opacity-50 transition-colors ${
+                confirmReset
+                  ? "px-2.5 h-7 bg-[var(--rose)] text-white text-[11px] font-bold"
+                  : "w-7 h-7 fh-soft text-[var(--muted)] hover:text-[var(--rose)]"
+              }`}
+              title="Clear chat & start fresh"
+              aria-label="Clear chat and start fresh"
+            >
+              {resetting ? "…" : confirmReset ? "Reset?" : <Trash2 className="w-3.5 h-3.5" />}
+            </button>
+          </div>
 
           {liveOpen && (
             <div className="px-3.5 pb-3 pt-1.5 border-t border-[var(--border)] space-y-2 max-h-56 overflow-y-auto">
