@@ -66,6 +66,14 @@ function renderSimpleMarkdown(md: string) {
   return <div className="coach-md space-y-2">{blocks}</div>;
 }
 
+function formatCoachError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : fallback;
+  if (raw.includes("<html") || raw.includes("ns-template-wrap") || (raw.includes("403") && raw.includes("<"))) {
+    return "Blocked by network/proxy (HTTP 403). Try on mobile data or outside corporate proxy.";
+  }
+  return raw;
+}
+
 export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
@@ -78,7 +86,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   const load = () => {
     apiFetch<{ messages: ChatMsg[] }>("/api/coach/messages")
       .then((res) => setMessages(res.messages))
-      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load chat"));
+      .catch((e) => setError(formatCoachError(e, "Failed to load chat")));
   };
   useEffect(() => { load(); }, []);
 
@@ -95,8 +103,8 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
     reader.readAsDataURL(file);
   };
 
-  const send = async (textOverride?: string) => {
-    const text = (textOverride ?? input).trim();
+  const send = async () => {
+    const text = input.trim();
     if (!text || sending) return;
     setSending(true);
     setError(null);
@@ -114,7 +122,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
       });
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Coach error");
+      setError(formatCoachError(err, "Coach error"));
     } finally {
       setSending(false);
     }
@@ -128,45 +136,29 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
       load();
       onLogged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not confirm & save");
+      setError(formatCoachError(err, "Could not confirm & save"));
     } finally {
       setConfirmingId(null);
     }
   };
 
   return (
-    <div className="space-y-3">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">AI Health Coach</h1>
-        <p className="text-[13px] text-[var(--muted)]">Grounded in your live D1 history · meals, water &amp; plan edits with 1-tap confirm.</p>
-      </div>
+    <div className="space-y-4">
+      <p className="text-[13px] text-[var(--muted)]">
+        Grounded in your live D1 history · meals, water &amp; plan edits with 1-tap confirm.
+      </p>
 
-      {error && <div className="rounded-xl border border-[var(--rose)]/50 bg-[var(--card)] p-3 text-[13px] text-[var(--rose)]">{error}</div>}
-
-      {/* Quick Prompts */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-        {[
-          "Compare my sleep & HRV vs 14-day average",
-          "How am I tracking across steps, protein & water?",
-          "Summarize my recent workouts",
-          "Log 500ml water",
-          "Do I need soaked chia seeds tonight?"
-        ].map((q) => (
-          <button
-            key={q}
-            onClick={() => send(q)}
-            className="whitespace-nowrap px-3.5 py-2 rounded-full border border-[var(--border)] bg-[var(--card)] text-[13px] hover:border-[var(--accent)] cursor-pointer"
-          >
-            {q}
-          </button>
-        ))}
-      </div>
+      {error && (
+        <div className="rounded-2xl border border-[var(--rose)]/40 bg-[var(--card)] p-3.5 text-[13px] text-[var(--rose)]">
+          {error}
+        </div>
+      )}
 
       {/* Chat Messages */}
-      <div className="space-y-3 min-h-[260px]">
+      <div className="space-y-3 min-h-[280px]">
         {messages.length === 0 && (
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-[14px] text-[var(--muted)] leading-relaxed">
-            Try asking <em>"Compare my sleep &amp; HRV vs 14-day average"</em>, typing <em>"Had 2 boiled eggs, 1 bowl dal, and 500ml water"</em>, or tapping the camera button to upload a <strong>Choix Bowl / menu board photo</strong>. I'll wait for your 1-tap confirmation before writing anything!
+            Ask anything about your health data, log meals or water, or tap the camera button to upload a <strong>Choix Bowl / menu photo</strong>. I'll wait for your confirmation before saving anything.
           </div>
         )}
         {messages.map((m) => {
@@ -206,11 +198,11 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
       </div>
 
       {/* Composer */}
-      <div className="sticky bottom-16 bg-[var(--bg)]/95 backdrop-blur pt-2 space-y-1.5">
+      <div className="sticky bottom-[74px] bg-[var(--bg)]/95 backdrop-blur pt-2 pb-1 space-y-1.5">
         {img && (
-          <div className="text-[13px] px-3 py-1 rounded-lg bg-[var(--card)] border border-[var(--accent)]/40 flex items-center justify-between">
-            <span>Photo attached: {img.name}</span>
-            <button onClick={() => setImg(null)} className="text-[var(--rose)] font-bold cursor-pointer">Remove</button>
+          <div className="text-[13px] px-3 py-1.5 rounded-xl bg-[var(--card)] border border-[var(--accent)]/40 flex items-center justify-between">
+            <span className="truncate">Photo attached: {img.name}</span>
+            <button onClick={() => setImg(null)} className="text-[var(--rose)] font-bold cursor-pointer shrink-0 ml-2">Remove</button>
           </div>
         )}
         <div className="flex items-center gap-2">
@@ -218,7 +210,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--accent)] cursor-pointer"
+            className="w-11 h-11 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--accent)] inline-flex items-center justify-center shrink-0 cursor-pointer"
             title="Attach Choix / Meal Photo"
           >
             <Camera className="w-5 h-5" />
@@ -227,13 +219,13 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
-            placeholder="Describe meal, water, workout, or swap plan…"
-            className="flex-1 px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-sm"
+            placeholder="Message coach…"
+            className="flex-1 h-11 px-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[14px]"
           />
           <button
-            onClick={() => send()}
+            onClick={send}
             disabled={sending || !input.trim()}
-            className="p-2.5 rounded-xl bg-[var(--accent)] text-[#04140e] cursor-pointer disabled:opacity-50"
+            className="w-11 h-11 rounded-2xl bg-[var(--accent)] text-[#04140e] inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
           >
             <Send className="w-5 h-5" />
           </button>
