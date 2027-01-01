@@ -420,7 +420,7 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
               <span className="text-[19px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore ?? "—"}</span>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)] mt-0.5">ready</span>
+              <span className="text-[12px] font-bold uppercase tracking-wider text-[var(--muted)] mt-0.5">ready</span>
             </div>
           </div>
           <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
@@ -563,7 +563,7 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
                     </div>
                     <div className="text-right shrink-0 tabular">
                       <div className="text-[16px] font-extrabold" style={{ color: "var(--coral)" }}>{w.active_kcal} kcal</div>
-                      <div className="text-[11px] text-[var(--muted)]">Details ›</div>
+                      <div className="text-[12.5px] text-[var(--muted)]">Details ›</div>
                     </div>
                   </button>
                 ))}

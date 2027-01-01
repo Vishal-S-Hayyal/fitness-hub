@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Moon, RefreshCw, ShieldCheck, Sun } from "lucide-react";
+import { Activity, Home, Moon, MoonStar, RefreshCw, ShieldCheck, Sparkles, Sun, Utensils } from "lucide-react";
 import { apiFetch } from "./lib/api";
 import TodayPage from "./pages/Today";
 import SleepPage from "./pages/Sleep";
@@ -331,9 +331,9 @@ export default function App() {
   return (
     <div className="max-w-md mx-auto min-h-screen shell sm:border-x flex flex-col">
       {/* Locked Top Toolbar */}
-      <header className="px-4 pt-4 pb-2 flex items-center justify-between gap-2">
+      <header className="px-4 pt-5 pb-3 flex items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-[12.5px] font-medium text-[var(--muted)] leading-none mb-1.5 truncate">
+          <div className="text-[13px] font-medium text-[var(--muted)] leading-none mb-1.5 truncate">
             {lastSyncedAt
               ? `Synced ${new Date(lastSyncedAt).toLocaleString("en-IN", {
                   timeZone: "Asia/Kolkata",
@@ -345,25 +345,25 @@ export default function App() {
                 })} IST`
               : `${nowISTHeader()} IST`}
           </div>
-          <h1 className="text-[28px] font-bold tracking-tight leading-none">{ROUTE_TITLES[route]}</h1>
+          <h1 className="text-[30px] font-extrabold tracking-tight leading-none">{ROUTE_TITLES[route]}</h1>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => triggerSync("manual")}
             disabled={syncing}
-            className="w-9 h-9 rounded-full fh-card inline-flex items-center justify-center cursor-pointer disabled:opacity-60"
+            className="w-10 h-10 rounded-full fh-card inline-flex items-center justify-center cursor-pointer disabled:opacity-60"
             title="Sync Google Health"
             aria-label="Sync"
           >
-            <RefreshCw className={`w-[18px] h-[18px] ${syncing ? "animate-spin text-[var(--teal)]" : "text-[var(--muted)]"}`} />
+            <RefreshCw className={`w-5 h-5 ${syncing ? "animate-spin text-[var(--teal)]" : "text-[var(--muted)]"}`} />
           </button>
           <button
             onClick={() => setDark((v) => !v)}
-            className="w-9 h-9 rounded-full fh-card inline-flex items-center justify-center cursor-pointer text-[var(--muted)]"
+            className="w-10 h-10 rounded-full fh-card inline-flex items-center justify-center cursor-pointer text-[var(--muted)]"
             title="Toggle Dark/Light"
             aria-label="Theme"
           >
-            {dark ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+            {dark ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
           </button>
           <button
             onClick={() => {
@@ -373,7 +373,7 @@ export default function App() {
                 return next;
               });
             }}
-            className="w-9 h-9 rounded-full inline-flex items-center justify-center leading-none shrink-0 cursor-pointer border"
+            className="w-10 h-10 rounded-full inline-flex items-center justify-center leading-none shrink-0 cursor-pointer border"
             style={{
               background: hometown ? "var(--teal-soft)" : "var(--surface)",
               borderColor: hometown ? "var(--teal)" : "var(--border)",
@@ -383,21 +383,21 @@ export default function App() {
             aria-label="Hometown Recovery Mode"
             aria-pressed={hometown}
           >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
               <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
             </svg>
           </button>
           <button
             onClick={toggleVProfile}
-            className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[14px] font-bold leading-none shrink-0 cursor-pointer border-0 relative"
+            className="w-10 h-10 rounded-full inline-flex items-center justify-center text-[15px] font-bold leading-none shrink-0 cursor-pointer border-0 relative"
             style={{ background: "var(--teal)", color: dark ? "#041514" : "#ffffff" }}
             title="Profile & Vitals"
           >
             V
             {outOfRangeCount > 0 && (
               <span
-                className="w-2.5 h-2.5 rounded-full absolute -top-0.5 -right-0.5 border-2"
+                className="w-3 h-3 rounded-full absolute -top-0.5 -right-0.5 border-2"
                 style={{ background: "var(--rose)", borderColor: "var(--bg)" }}
               />
             )}
@@ -406,20 +406,20 @@ export default function App() {
       </header>
 
       {/* Non-blocking V Profile & Vitals Popover (shrinks into V badge) */}
-      <div className={`fh-v-popover fixed left-1/2 top-14 w-full max-w-md px-3.5 z-40 pointer-events-none ${vOpen ? "" : "v-closed"}`}>
-        <div className="fh-v-popover-inner fh-card rounded-3xl p-4 space-y-2.5 shadow-2xl pointer-events-auto">
+      <div className={`fh-v-popover fixed left-1/2 top-16 w-full max-w-md px-3.5 z-40 pointer-events-none ${vOpen ? "" : "v-closed"}`}>
+        <div className="fh-v-popover-inner fh-card rounded-3xl p-4 space-y-3 shadow-2xl pointer-events-auto">
           <div className="flex items-center justify-between">
             <div>
-              <div className="font-bold text-sm">V Profile · Vitals &amp; Body</div>
-              <div className="text-[10px] font-bold" style={{ color: outOfRangeCount > 0 ? "var(--rose)" : "var(--teal)" }}>
+              <div className="font-bold text-[15px]">V Profile · Vitals &amp; Body</div>
+              <div className="text-[12px] font-bold" style={{ color: outOfRangeCount > 0 ? "var(--rose)" : "var(--teal)" }}>
                 {outOfRangeCount > 0 ? `${outOfRangeCount} of 5 out of range` : "All 5 vitals in range ✓"}
               </div>
             </div>
-            <button onClick={() => setVOpen(false)} className="text-xs text-[var(--muted)] font-bold cursor-pointer bg-transparent border-0">
+            <button onClick={() => setVOpen(false)} className="text-[13px] text-[var(--muted)] font-bold cursor-pointer bg-transparent border-0 px-2 py-1">
               Close
             </button>
           </div>
-          <div className="grid grid-cols-5 gap-1.5 text-center text-[10px]">
+          <div className="grid grid-cols-5 gap-1.5 text-center text-[12px]">
             {(Object.entries(vitalMap) as Array<[keyof typeof vitalMap, typeof activeVital]>).map(([k, item]) => (
               <button
                 key={k}
@@ -430,18 +430,18 @@ export default function App() {
                   borderColor: vSel === k ? item.c : "transparent"
                 }}
               >
-                <div className="text-[var(--muted)] truncate">{k.toUpperCase()}</div>
-                <strong className="tabular text-[11px]" style={{ color: item.ok ? item.c : "var(--rose)" }}>
+                <div className="text-[11px] font-semibold text-[var(--muted)] truncate">{k.toUpperCase()}</div>
+                <strong className="tabular text-[13px]" style={{ color: item.ok ? item.c : "var(--rose)" }}>
                   {item.val.split(" ")[0]}
                 </strong>
               </button>
             ))}
           </div>
-          <div className="fh-soft rounded-2xl p-3 space-y-2 text-xs">
+          <div className="fh-soft rounded-2xl p-3.5 space-y-2 text-[13px]">
             <div className="flex items-center justify-between">
               <strong>{activeVital.name}</strong>
               <span
-                className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                className="text-[12px] font-bold px-2.5 py-0.5 rounded-full"
                 style={{
                   background: activeVital.ok ? "var(--teal-soft)" : "rgba(225,29,72,0.14)",
                   color: activeVital.ok ? "var(--teal)" : "var(--rose)"
@@ -451,11 +451,11 @@ export default function App() {
               </span>
             </div>
             <div className="flex items-baseline justify-between tabular">
-              <strong className="text-lg" style={{ color: activeVital.c }}>{activeVital.val}</strong>
-              <span className="text-[10px] text-[var(--muted)]">range: {activeVital.range}</span>
+              <strong className="text-xl" style={{ color: activeVital.c }}>{activeVital.val}</strong>
+              <span className="text-[12px] text-[var(--muted)]">range: {activeVital.range}</span>
             </div>
             {activeVital.pts.length > 0 && (
-              <div className="flex items-end gap-1.5 h-10 pt-1">
+              <div className="flex items-end gap-1.5 h-11 pt-1">
                 {activeVital.pts.map((p, i) => {
                   const mn = Math.min(...activeVital.pts);
                   const mx = Math.max(...activeVital.pts);
@@ -470,22 +470,22 @@ export default function App() {
                 })}
               </div>
             )}
-            <div className="text-[10px] text-[var(--muted)]">{activeVital.note} · Resp excluded from readiness</div>
+            <div className="text-[12px] text-[var(--muted)]">{activeVital.note} · Resp excluded from readiness</div>
           </div>
           {/* Intraday Heart Rate Graph (Google Health dotted-zone style) */}
-          <div className="fh-soft rounded-2xl p-3 space-y-2">
-            <div className="text-[12px] font-bold text-[var(--text)]">Heart Rate Today</div>
+          <div className="fh-soft rounded-2xl p-3.5 space-y-2">
+            <div className="text-[13px] font-bold text-[var(--text)]">Heart Rate Today</div>
             <HeartRateZoneGraph samples={hrData?.samples || []} avgBpm={hrData?.avg || undefined} compact />
           </div>
 
-          <div className="fh-soft rounded-2xl p-3 flex items-center justify-between text-xs">
+          <div className="fh-soft rounded-2xl p-3.5 flex items-center justify-between text-[13px]">
             <div>
-              <div className="text-[10.5px] text-[var(--muted)]">Latest Weight</div>
-              <strong className="text-sm tabular">{latestWeight != null ? `${latestWeight} kg` : "—"}</strong>
+              <div className="text-[12px] text-[var(--muted)]">Latest Weight</div>
+              <strong className="text-[15px] tabular">{latestWeight != null ? `${latestWeight} kg` : "—"}</strong>
             </div>
             <button
               onClick={() => { setVOpen(false); navigate("/vitals"); }}
-              className="px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer border-0"
+              className="px-4 py-2 rounded-full text-[13px] font-bold cursor-pointer border-0"
               style={{ background: "var(--teal)", color: dark ? "#041514" : "#ffffff" }}
             >
               Details ›
@@ -495,7 +495,7 @@ export default function App() {
       </div>
 
       {/* Main Routed Content — fresh remount on every route switch */}
-      <main key={`${route}-${routeTick}`} className="ios-page flex-1 px-4 pt-2 pb-28 space-y-3.5">
+      <main key={`${route}-${routeTick}`} className="ios-page flex-1 px-4 pt-2 pb-28 space-y-5">
         {route === "/" && (
           <TodayPage
             refreshTick={refreshTick}
@@ -535,51 +535,53 @@ export default function App() {
         {route === "/plan" && <PlanPage refreshTick={refreshTick} onSaved={() => setRefreshTick((t) => t + 1)} />}
       </main>
 
-      {/* Frosted Floating Bottom Nav (Centered Circular ✦ Mentor Button) */}
-      <nav className={`fh-bottom-nav ${navHidden ? "nav-hide" : ""}`} aria-label="Main navigation">
-        <div className="nav-pill rounded-full p-1.5 flex items-center justify-between gap-1 pointer-events-auto">
-          {(["/", "/activity"] as Route[]).map((r) => (
-            <button
-              key={r}
-              onClick={() => navigate(r)}
-              className="flex-1 h-9 rounded-full text-xs font-bold flex items-center justify-center whitespace-nowrap cursor-pointer border-0"
-              style={{
-                background: route === r ? "var(--teal-soft)" : "transparent",
-                color: route === r ? "var(--teal)" : "var(--muted)"
-              }}
-            >
-              {ROUTE_TITLES[r]}
-            </button>
-          ))}
-          <button
-            onClick={() => navigate("/coach")}
-            className="w-10 h-10 rounded-full text-sm font-bold inline-flex items-center justify-center shrink-0 shadow-md cursor-pointer leading-none border-0 mx-0.5"
-            style={{ background: "linear-gradient(135deg,#0d9488,#0891b2)", color: "#fff" }}
-            title="AI Mentor"
-            aria-label="AI Mentor"
-          >
-            ✦
-          </button>
-          {(["/diet", "/sleep"] as Route[]).map((r) => (
-            <button
-              key={r}
-              onClick={() => navigate(r)}
-              className="flex-1 h-9 rounded-full text-xs font-bold flex items-center justify-center whitespace-nowrap cursor-pointer border-0"
-              style={{
-                background: route === r ? "var(--teal-soft)" : "transparent",
-                color: route === r ? "var(--teal)" : "var(--muted)"
-              }}
-            >
-              {ROUTE_TITLES[r]}
-            </button>
-          ))}
+      {/* Native Docked Android / iOS Bottom Tab Bar */}
+      <nav className={`fh-bottom-nav nav-bar ${navHidden ? "nav-hide" : ""}`} aria-label="Main navigation">
+        <div
+          className="grid grid-cols-5 items-center px-1 pt-2"
+          style={{ paddingBottom: "calc(8px + env(safe-area-inset-bottom, 0px))" }}
+        >
+          {([
+            { r: "/", label: "Today", Icon: Home },
+            { r: "/activity", label: "Activity", Icon: Activity },
+            { r: "/coach", label: "Coach", Icon: Sparkles },
+            { r: "/diet", label: "Diet", Icon: Utensils },
+            { r: "/sleep", label: "Sleep", Icon: MoonStar }
+          ] as Array<{ r: Route; label: string; Icon: React.ComponentType<{ className?: string }> }>).map(({ r, label, Icon }) => {
+            const active = route === r;
+            const isCoach = r === "/coach";
+            return (
+              <button
+                key={r}
+                onClick={() => navigate(r)}
+                className="flex flex-col items-center justify-center gap-1 py-1 cursor-pointer border-0 bg-transparent"
+                style={{ color: active ? "var(--teal)" : "var(--muted)" }}
+                aria-current={active ? "page" : undefined}
+              >
+                {isCoach ? (
+                  <span
+                    className="w-9 h-9 -mt-2 rounded-full inline-flex items-center justify-center shadow-sm"
+                    style={{
+                      background: active ? "var(--teal)" : "linear-gradient(135deg,#0d9488,#0891b2)",
+                      color: "#fff"
+                    }}
+                  >
+                    <Icon className="w-[18px] h-[18px]" />
+                  </span>
+                ) : (
+                  <Icon className="w-[22px] h-[22px]" />
+                )}
+                <span className={`text-[12px] leading-none ${active ? "font-bold" : "font-medium"}`}>{label}</span>
+              </button>
+            );
+          })}
         </div>
       </nav>
 
       {/* Global Toast */}
       {toast && (
         <div
-          className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-center text-xs font-bold shadow-lg whitespace-nowrap"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full text-center text-[13px] font-bold shadow-lg whitespace-nowrap"
           style={{ background: "var(--text)", color: "var(--surface)" }}
         >
           {toast}

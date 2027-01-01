@@ -117,7 +117,7 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
   return (
     <div className="space-y-3.5">
       {/* Static D / 7D / 14D / 30D Pill */}
-      <div className="flex gap-1 p-1 rounded-full fh-card text-[11px] font-bold">
+      <div className="flex gap-1 p-1 rounded-full fh-card text-[12.5px] font-bold">
         {(["D", "7D", "14D", "30D"] as const).map((r) => (
           <button
             key={r}
@@ -175,12 +175,12 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
       <section id="hydration" className="fh-card rounded-3xl p-4 space-y-2.5 transition-shadow">
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-xs font-bold" style={{ color: "var(--sky)" }}>Hydration · Plain Water</div>
-            <div className="text-[10px] text-[var(--muted)]">Zero-sugar sodas excluded · 13 glasses</div>
+            <div className="text-[13px] font-bold" style={{ color: "var(--sky)" }}>Hydration · Plain Water</div>
+            <div className="text-[12px] text-[var(--muted)]">Zero-sugar sodas excluded · 13 glasses</div>
           </div>
           <div className="text-right tabular">
-            <div className="text-lg font-extrabold">{(waterMl / 1000).toFixed(2)}<span className="text-xs font-semibold text-[var(--muted)]"> / 3.25 L</span></div>
-            <div className="text-[10px] font-bold" style={{ color: "var(--sky)" }}>{filledGlasses}/13 · {Math.min(100, Math.round((waterMl / waterGoal) * 100))}%</div>
+            <div className="text-lg font-extrabold">{(waterMl / 1000).toFixed(2)}<span className="text-[13px] font-semibold text-[var(--muted)]"> / 3.25 L</span></div>
+            <div className="text-[12px] font-bold" style={{ color: "var(--sky)" }}>{filledGlasses}/13 · {Math.min(100, Math.round((waterMl / waterGoal) * 100))}%</div>
           </div>
         </div>
         <div className="grid gap-1" style={{ gridTemplateColumns: "repeat(13,1fr)" }}>
@@ -188,7 +188,7 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
             <div key={i} className="h-6 rounded-md" style={{ background: i < filledGlasses ? "linear-gradient(180deg,#38bdf8,#0284c7)" : "var(--surface-2)" }} />
           ))}
         </div>
-        <div className="grid grid-cols-3 gap-1.5 text-[11px] font-bold" style={{ color: "var(--sky)" }}>
+        <div className="grid grid-cols-3 gap-1.5 text-[12.5px] font-bold" style={{ color: "var(--sky)" }}>
           {[250, 500, 1000].map((ml) => (
             <button key={ml} disabled={loggingWater} onClick={() => addWater(ml)} className="py-2 rounded-xl fh-soft cursor-pointer border-0 disabled:opacity-50">
               {ml === 1000 ? "+1 L" : `+${ml} ml`}
@@ -201,20 +201,20 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
       <section id="metabolic" className="fh-card rounded-3xl p-4 space-y-2.5 transition-shadow" style={{ background: "linear-gradient(135deg,rgba(13,148,136,0.08),rgba(99,102,241,0.07))", borderColor: "rgba(13,148,136,0.28)" }}>
         <button onClick={() => setMetOpen((v) => !v)} className="w-full flex items-center justify-between text-left cursor-pointer bg-transparent border-0 p-0">
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--teal)" }}>Metabolic Load Index · Deterministic</div>
-            <div className="text-base font-extrabold tabular">Insulin Sensitivity <span style={{ color: "var(--green)" }}>{metScore}</span><span className="text-xs font-medium text-[var(--muted)]"> / 100</span></div>
+            <div className="text-[12px] font-bold uppercase tracking-wider" style={{ color: "var(--teal)" }}>Metabolic Load Index · Deterministic</div>
+            <div className="text-base font-extrabold tabular">Insulin Sensitivity <span style={{ color: "var(--green)" }}>{metScore}</span><span className="text-[13px] font-medium text-[var(--muted)]"> / 100</span></div>
           </div>
-          <span className="text-[10px] font-bold px-2.5 py-1 rounded-full fh-soft text-[var(--muted)]">{metOpen ? "▴" : "▾"}</span>
+          <span className="text-[12px] font-bold px-2.5 py-1 rounded-full fh-soft text-[var(--muted)]">{metOpen ? "▴" : "▾"}</span>
         </button>
-        <div className="grid grid-cols-4 gap-1.5 text-center text-[10px] tabular">
-          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[9px]">GL/Timing</div><strong style={{ color: "var(--teal)" }}>{glTiming}/40</strong></div>
-          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[9px]">Post-Meal</div><strong style={{ color: "var(--cyan)" }}>{postMeal}/25</strong></div>
-          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[9px]">Sleep</div><strong style={{ color: "var(--green)" }}>{sleepPts}/20</strong></div>
-          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[9px]">RHR/Body</div><strong style={{ color: "var(--indigo)" }}>{rhrPts}/15</strong></div>
+        <div className="grid grid-cols-4 gap-1.5 text-center text-[12px] tabular">
+          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">GL/Timing</div><strong style={{ color: "var(--teal)" }}>{glTiming}/40</strong></div>
+          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">Post-Meal</div><strong style={{ color: "var(--cyan)" }}>{postMeal}/25</strong></div>
+          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">Sleep</div><strong style={{ color: "var(--green)" }}>{sleepPts}/20</strong></div>
+          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">RHR/Body</div><strong style={{ color: "var(--indigo)" }}>{rhrPts}/15</strong></div>
         </div>
         <div className={`acc-wrap ${metOpen ? "open" : ""}`}>
           <div className="acc-inner">
-            <div className="pt-2 border-t text-[10px] text-[var(--muted)] leading-snug" style={{ borderColor: "var(--border)" }}>
+            <div className="pt-2 border-t text-[12px] text-[var(--muted)] leading-snug" style={{ borderColor: "var(--border)" }}>
               Wearable proxy only — never diagnoses insulin resistance. For fasting blood work, track METS-IR under V → Labs.
             </div>
           </div>
@@ -222,9 +222,9 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
       </section>
 
       {needChia && (
-        <div className="rounded-2xl px-3.5 py-2.5 border text-xs" style={{ background: "rgba(217,119,6,0.10)", borderColor: "rgba(217,119,6,0.32)" }}>
-          <div className="font-bold text-[11px]" style={{ color: "var(--amber)" }}>Evening Chia Reminder</div>
-          <div className="text-[10.5px] text-[var(--muted)]">
+        <div className="rounded-2xl px-3.5 py-2.5 border text-[13px]" style={{ background: "rgba(217,119,6,0.10)", borderColor: "rgba(217,119,6,0.32)" }}>
+          <div className="font-bold text-[12.5px]" style={{ color: "var(--amber)" }}>Evening Chia Reminder</div>
+          <div className="text-[12px] text-[var(--muted)]">
             {fiber < 25 ? `Fiber ${Math.round(fiber)}g (<25g)` : ""}{fiber < 25 && waterMl < 3000 ? " · " : ""}{waterMl < 3000 ? `Water ${(waterMl / 1000).toFixed(2)}L (<3.0L)` : ""} — soak 10–15g chia seeds tonight.
           </div>
         </div>
@@ -232,7 +232,7 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
 
       {/* Meal Timeline */}
       <section className="fh-card rounded-3xl p-4 space-y-2.5">
-        <div className="text-xs font-bold">Meals ({data?.meals?.length || 0})</div>
+        <div className="text-[13px] font-bold">Meals ({data?.meals?.length || 0})</div>
         {(data?.meals || []).length === 0 ? (
           <div className="text-[13.5px] text-[var(--muted)] py-3 text-center space-y-2.5">
             <div>No meals logged for {selectedDate} yet.</div>
@@ -249,10 +249,10 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
           </div>
         ) : (
           (data?.meals || []).map((m) => (
-            <div key={m.id} className="flex justify-between items-center border-b last:border-0 pb-2 last:pb-0 text-xs" style={{ borderColor: "var(--border)" }}>
+            <div key={m.id} className="flex justify-between items-center border-b last:border-0 pb-2 last:pb-0 text-[13px]" style={{ borderColor: "var(--border)" }}>
               <div className="min-w-0">
                 <div className="font-bold truncate">{m.meal_name}</div>
-                <div className="text-[10px] text-[var(--muted)]">{m.meal_type}</div>
+                <div className="text-[12px] text-[var(--muted)]">{m.meal_type}</div>
               </div>
               <div className="text-right tabular shrink-0 ml-2">
                 <div className="font-extrabold" style={{ color: "var(--orange)" }}>{m.calories_kcal} kcal</div>

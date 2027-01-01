@@ -128,7 +128,7 @@ export default function SleepHypnogram({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2 text-[11px] tabular">
+      <div className="flex items-center justify-between gap-2 text-[12.5px] tabular">
         {scrubSeg ? (
           <span className="font-semibold truncate" style={{ color: STAGE_META[scrubSeg.stage].color }}>
             {STAGE_META[scrubSeg.stage].label} · {fmtTimeIst(scrubSeg.startMs)}–{fmtTimeIst(scrubSeg.endMs)} ({scrubSeg.durMin}m)
@@ -142,7 +142,7 @@ export default function SleepHypnogram({
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); setStagesOpen((v) => !v); }}
-            className="font-semibold cursor-pointer bg-transparent border-0 px-1.5 py-0.5 text-[11px] shrink-0"
+            className="font-semibold cursor-pointer bg-transparent border-0 px-1.5 py-0.5 text-[12.5px] shrink-0"
             style={{ color: "var(--teal)" }}
           >
             {stagesOpen ? "Hide ▴" : "Stages ▾"}
@@ -155,7 +155,7 @@ export default function SleepHypnogram({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-stretch gap-2.5">
-          <div className="flex flex-col justify-between text-[11px] font-medium text-[var(--muted)] w-11 shrink-0 leading-none py-0.5">
+          <div className="flex flex-col justify-between text-[12.5px] font-medium text-[var(--muted)] w-11 shrink-0 leading-none py-0.5">
             <span>Awake</span>
             <span>REM</span>
             <span>Light</span>
@@ -205,7 +205,7 @@ export default function SleepHypnogram({
             })}
           </div>
         </div>
-        <div className="relative h-3.5 ml-[54px] text-[10.5px] font-medium text-[var(--muted)] tabular">
+        <div className="relative h-3.5 ml-[54px] text-[12px] font-medium text-[var(--muted)] tabular">
           <span className="absolute left-0">{fmtTimeIst(startMs)}</span>
           {ticks.map((t, i) => (
             <span key={i} className="absolute -translate-x-1/2" style={{ left: `${t.pct}%` }}>{t.label}</span>
@@ -217,21 +217,21 @@ export default function SleepHypnogram({
       {showStagesToggle && (
         <div className={`acc-wrap ${stagesOpen ? "open" : ""}`} onClick={(e) => e.stopPropagation()}>
           <div className="acc-inner">
-            <div className="grid grid-cols-4 gap-1.5 pt-1 text-[11px] tabular text-center">
+            <div className="grid grid-cols-4 gap-1.5 pt-1 text-[12.5px] tabular text-center">
               <div className="fh-soft rounded-xl py-2 px-1">
-                <div className="text-[var(--muted)] text-[10.5px]">Deep</div>
+                <div className="text-[var(--muted)] text-[12px]">Deep</div>
                 <strong style={{ color: "var(--deep)" }}>{fmtHoursMin(sleep.deep_min)}</strong>
               </div>
               <div className="fh-soft rounded-xl py-2 px-1">
-                <div className="text-[var(--muted)] text-[10.5px]">REM</div>
+                <div className="text-[var(--muted)] text-[12px]">REM</div>
                 <strong style={{ color: "var(--rem)" }}>{fmtHoursMin(sleep.rem_min)}</strong>
               </div>
               <div className="fh-soft rounded-xl py-2 px-1">
-                <div className="text-[var(--muted)] text-[10.5px]">Light</div>
+                <div className="text-[var(--muted)] text-[12px]">Light</div>
                 <strong style={{ color: "var(--light)" }}>{fmtHoursMin(sleep.light_min)}</strong>
               </div>
               <div className="fh-soft rounded-xl py-2 px-1">
-                <div className="text-[var(--muted)] text-[10.5px]">Awake</div>
+                <div className="text-[var(--muted)] text-[12px]">Awake</div>
                 <strong style={{ color: "var(--awake)" }}>{sleep.awake_min}m</strong>
               </div>
             </div>

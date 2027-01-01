@@ -208,7 +208,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
       {/* Composer */}
       <div className="sticky bottom-16 bg-[var(--bg)]/95 backdrop-blur pt-2 space-y-1.5">
         {img && (
-          <div className="text-xs px-3 py-1 rounded-lg bg-[var(--card)] border border-[var(--accent)]/40 flex items-center justify-between">
+          <div className="text-[13px] px-3 py-1 rounded-lg bg-[var(--card)] border border-[var(--accent)]/40 flex items-center justify-between">
             <span>Photo attached: {img.name}</span>
             <button onClick={() => setImg(null)} className="text-[var(--rose)] font-bold cursor-pointer">Remove</button>
           </div>

@@ -332,7 +332,7 @@ export default function MetricBarChart({
                 >
                   {showTick && (
                     <span
-                      className="w-4 h-4 rounded-full inline-flex items-center justify-center text-[10px] font-black leading-none mt-1 shrink-0"
+                      className="w-4 h-4 rounded-full inline-flex items-center justify-center text-[12px] font-black leading-none mt-1 shrink-0"
                       style={{ background: "#4ade80", color: "#052e16" }}
                     >
                       ✓

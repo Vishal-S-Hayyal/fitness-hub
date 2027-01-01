@@ -437,7 +437,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
               </div>
               <div className="text-center leading-tight">
                 <div className="text-[16px] font-extrabold tabular">
-                  {o.disp} <span className="text-[11px] font-bold" style={{ color: txtCol }}>{o.noCap ? "flex" : `${rawPct}%`}</span>
+                  {o.disp} <span className="text-[12.5px] font-bold" style={{ color: txtCol }}>{o.noCap ? "flex" : `${rawPct}%`}</span>
                 </div>
                 <div className="text-[11.5px] font-semibold text-[var(--muted)]">{o.label} · {o.sub}</div>
               </div>
@@ -455,14 +455,14 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
         className="rounded-3xl px-4 py-3 text-white space-y-1 shadow-md cursor-pointer"
         style={{ background: "linear-gradient(135deg,#0d9488 0%,#0f766e 100%)", boxShadow: "0 8px 20px rgba(13,148,136,0.24), inset 0 1px 0 rgba(255,255,255,0.24)" }}
       >
-        <div className="flex items-center justify-between text-[11px]">
+        <div className="flex items-center justify-between text-[12.5px]">
           <span className="flex items-center gap-1.5 font-bold uppercase tracking-wider opacity-95">
             <span>✦</span><span>Daily Pulse</span><span className="opacity-75">›</span>
           </span>
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); setTone((t) => (t === "honest" ? "motivate" : "honest")); }}
-            className="px-2.5 py-0.5 rounded-full font-semibold cursor-pointer border-0 text-white text-[11px]"
+            className="px-2.5 py-0.5 rounded-full font-semibold cursor-pointer border-0 text-white text-[12.5px]"
             style={{ background: "rgba(255,255,255,0.18)" }}
           >
             {tone === "honest" ? "Honest" : "Motivate"} ⇄
@@ -481,7 +481,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
           </div>
           <div className="min-w-0">
             <div className="text-[13px] font-bold truncate">Readiness ›</div>
-            <div className="text-[11px] text-[var(--muted)] truncate">{data?.readiness ? `${readyLabel} · ${data.readiness.data_coverage_pct}%` : (data?.vitals?.hrv_ms ? `HRV ${data.vitals.hrv_ms} ms` : "Open view")}</div>
+            <div className="text-[12.5px] text-[var(--muted)] truncate">{data?.readiness ? `${readyLabel} · ${data.readiness.data_coverage_pct}%` : (data?.vitals?.hrv_ms ? `HRV ${data.vitals.hrv_ms} ms` : "Open view")}</div>
           </div>
         </button>
         <button onClick={() => onNavigate("/diet", "metabolic")} className="fh-soft rounded-2xl p-3 flex items-center gap-2.5 text-left cursor-pointer border-0">
@@ -491,7 +491,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
           </div>
           <div className="min-w-0">
             <div className="text-[13px] font-bold truncate">Metabolic ›</div>
-            <div className="text-[11px] text-[var(--muted)] truncate">{fiberG > 0 ? `${Math.round(fiberG)}g fiber` : "Index 0–100"}</div>
+            <div className="text-[12.5px] text-[var(--muted)] truncate">{fiberG > 0 ? `${Math.round(fiberG)}g fiber` : "Index 0–100"}</div>
           </div>
         </button>
       </div>
@@ -501,7 +501,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
         <button onClick={() => onNavigate("/diet", "calories")} className="fh-card rounded-3xl p-3.5 flex flex-col justify-between gap-2 min-h-[212px] text-left cursor-pointer">
           <div className="flex items-center justify-between text-[12px] w-full">
             <span className="font-bold">{hometown ? "Energy Balance" : "Cut Meter"}</span>
-            <span className="text-[11px] font-semibold text-[var(--muted)]">{hometown ? "flex ›" : "tgt −700 ›"}</span>
+            <span className="text-[12.5px] font-semibold text-[var(--muted)]">{hometown ? "flex ›" : "tgt −700 ›"}</span>
           </div>
           <div className="relative flex flex-col items-center w-full">
             <svg viewBox="0 0 120 70" className="w-full max-w-[132px]">
@@ -525,14 +525,14 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
               <div className="text-[20px] font-extrabold tabular" style={{ color: hometown ? "var(--teal)" : (net <= 0 ? "var(--green)" : "var(--rose)") }}>
                 {hometown ? "Flex" : (net <= 0 ? `−${Math.abs(net)}` : `+${net}`)}
               </div>
-              <div className="text-[11px] text-[var(--muted)] mt-0.5">{hometown ? "no deficit cap" : (net <= 0 ? "kcal deficit" : "kcal surplus")}</div>
+              <div className="text-[12.5px] text-[var(--muted)] mt-0.5">{hometown ? "no deficit cap" : (net <= 0 ? "kcal deficit" : "kcal surplus")}</div>
             </div>
           </div>
-          <div className="flex justify-between text-[11px] tabular pt-1.5 border-t w-full" style={{ borderColor: "var(--border)" }}>
+          <div className="flex justify-between text-[12.5px] tabular pt-1.5 border-t w-full" style={{ borderColor: "var(--border)" }}>
             <span><span className="text-[var(--muted)]">In</span> <strong style={{ color: "var(--orange)" }}>{kcalIn.toLocaleString()}</strong></span>
             <span><span className="text-[var(--muted)]">Out</span> <strong style={{ color: "var(--teal)" }}>{kcalBurn.toLocaleString()}</strong></span>
           </div>
-          <div className="text-[11px] font-semibold flex justify-between w-full">
+          <div className="text-[12.5px] font-semibold flex justify-between w-full">
             <span style={{ color: "var(--teal)" }}>Protein</span>
             <span className="tabular text-[var(--muted)]">{hometown ? `${prot}g flex` : `${prot} / ${protGoal}g`}</span>
           </div>
@@ -547,7 +547,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
         >
           <div className="flex items-center justify-between text-[12px] w-full">
             <span className="font-bold" style={{ color: "var(--sky)" }}>Sip Tracker ›</span>
-            <span className="text-[11px] font-bold tabular text-[var(--muted)]">{filledGlasses}/{totalGlasses}</span>
+            <span className="text-[12.5px] font-bold tabular text-[var(--muted)]">{filledGlasses}/{totalGlasses}</span>
           </div>
           <div className="flex items-baseline justify-between">
             <div className="text-[22px] font-extrabold tabular leading-none">
@@ -561,10 +561,10 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
             ))}
           </div>
           <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
-            <div className="text-[11px] text-[var(--muted)] tabular text-center">
+            <div className="text-[12.5px] text-[var(--muted)] tabular text-center">
               {Math.max(0, totalGlasses - filledGlasses)} glasses left
             </div>
-            <div className="grid grid-cols-3 gap-1 text-[11px] font-bold" style={{ color: "var(--sky)" }}>
+            <div className="grid grid-cols-3 gap-1 text-[12.5px] font-bold" style={{ color: "var(--sky)" }}>
               {[250, 500, 1000].map((ml) => (
                 <button key={ml} type="button" disabled={loggingWater} onClick={() => addWater(ml)} className="py-1.5 rounded-xl fh-soft cursor-pointer border-0 disabled:opacity-50">
                   {ml === 1000 ? "+1 L" : `+${ml}`}
@@ -606,7 +606,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
             >
               ›
             </button>
-            <div className="flex gap-0.5 p-0.5 rounded-full fh-soft text-[11px] font-bold shrink-0">
+            <div className="flex gap-0.5 p-0.5 rounded-full fh-soft text-[12.5px] font-bold shrink-0">
               {(["D", "W", "M", "3M", "Y"] as const).map((r) => (
                 <button
                   key={r}
@@ -632,17 +632,17 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
       <div className="fh-card rounded-3xl p-4 space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full mb-1" style={{ background: "var(--teal-soft)", color: "var(--teal)" }}>
+            <span className="inline-block text-[12px] font-bold px-2 py-0.5 rounded-full mb-1" style={{ background: "var(--teal-soft)", color: "var(--teal)" }}>
               Day {activePlan.dayNum} of 5
             </span>
             <h2 className="text-base font-extrabold leading-tight">Day {activePlan.dayNum}: {activePlan.name}</h2>
-            <div className="text-[11px] text-[var(--muted)] mt-0.5">{activePlan.focus} · ~{activePlan.estMin} min</div>
+            <div className="text-[12.5px] text-[var(--muted)] mt-0.5">{activePlan.focus} · ~{activePlan.estMin} min</div>
           </div>
-          <button onClick={() => onNavigate("/plan")} className="px-3 py-1.5 rounded-full fh-soft text-[11px] font-bold cursor-pointer border-0 shrink-0">
+          <button onClick={() => onNavigate("/plan")} className="px-3 py-1.5 rounded-full fh-soft text-[12.5px] font-bold cursor-pointer border-0 shrink-0">
             Plan ›
           </button>
         </div>
-        <div className="grid grid-cols-5 gap-1.5 text-[10px] font-bold text-center">
+        <div className="grid grid-cols-5 gap-1.5 text-[12px] font-bold text-center">
           {SPLIT.map((d, i) => {
             const on = i === planIdx;
             return (
@@ -653,10 +653,10 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
           })}
         </div>
         <div className="flex gap-2">
-          <button onClick={() => onNavigate("/activity")} className="flex-1 py-2.5 rounded-full text-xs font-bold cursor-pointer border-0" style={{ background: "var(--teal)", color: "#041514" }}>
+          <button onClick={() => onNavigate("/activity")} className="flex-1 py-2.5 rounded-full text-[13px] font-bold cursor-pointer border-0" style={{ background: "var(--teal)", color: "#041514" }}>
             Open Activity ›
           </button>
-          <button onClick={() => openGuide(activePlan.dayNum)} className="px-3.5 py-2.5 rounded-full fh-soft text-xs font-bold cursor-pointer border-0">
+          <button onClick={() => openGuide(activePlan.dayNum)} className="px-3.5 py-2.5 rounded-full fh-soft text-[13px] font-bold cursor-pointer border-0">
             Guide
           </button>
         </div>
@@ -666,29 +666,29 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
       <div className="fh-card rounded-3xl p-4 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold">Today&apos;s Log</span>
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full fh-soft text-[var(--muted)] tabular">{logItems.length} items</span>
+            <span className="text-[13px] font-bold">Today&apos;s Log</span>
+            <span className="text-[12px] font-semibold px-2 py-0.5 rounded-full fh-soft text-[var(--muted)] tabular">{logItems.length} items</span>
           </div>
-          <button onClick={() => setTlExpanded((v) => !v)} className="text-[11px] font-bold cursor-pointer bg-transparent border-0" style={{ color: "var(--teal)" }}>
+          <button onClick={() => setTlExpanded((v) => !v)} className="text-[12.5px] font-bold cursor-pointer bg-transparent border-0" style={{ color: "var(--teal)" }}>
             {tlExpanded ? "Collapse ▴" : "Expand ▾"}
           </button>
         </div>
         {!tlExpanded && (
-          <div className="fh-soft rounded-2xl px-3 py-2 flex items-center justify-between text-xs">
+          <div className="fh-soft rounded-2xl px-3 py-2 flex items-center justify-between text-[13px]">
             <span className="truncate">{logItems[0] ? `${logItems[0].icon} ${logItems[0].title}` : "No entries logged yet"}</span>
-            <span className="text-[10px] text-[var(--muted)] shrink-0 ml-2">{logItems[0]?.meta || ""}</span>
+            <span className="text-[12px] text-[var(--muted)] shrink-0 ml-2">{logItems[0]?.meta || ""}</span>
           </div>
         )}
         <div className={`acc-wrap ${tlExpanded ? "open" : ""}`}>
           <div className="acc-inner">
             <div className="space-y-1.5 pt-1">
               {logItems.length === 0 ? (
-                <div className="text-xs text-[var(--muted)] py-2 text-center">No entries for {selectedDate}.</div>
+                <div className="text-[13px] text-[var(--muted)] py-2 text-center">No entries for {selectedDate}.</div>
               ) : (
                 logItems.map((it) => (
-                  <div key={it.id} className="fh-soft rounded-2xl px-3 py-2 flex items-center justify-between text-xs">
+                  <div key={it.id} className="fh-soft rounded-2xl px-3 py-2 flex items-center justify-between text-[13px]">
                     <span className="truncate">{it.icon} <strong>{it.title}</strong></span>
-                    <span className="text-[10px] text-[var(--muted)] tabular ml-2 shrink-0">{it.meta}</span>
+                    <span className="text-[12px] text-[var(--muted)] tabular ml-2 shrink-0">{it.meta}</span>
                   </div>
                 ))
               )}
@@ -702,11 +702,11 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
         <div className="fixed inset-0 z-50 flex flex-col" style={{ background: "rgba(4,7,7,0.95)" }}>
           <div className="flex items-center justify-between px-4 py-3 text-white shrink-0 max-w-md w-full mx-auto">
             <div>
-              <div className="text-xs font-bold">Day {activePlan.dayNum}: {activePlan.name} — Visual Guide</div>
-              <div className="text-[10px] opacity-75">Tap image to toggle zoom</div>
+              <div className="text-[13px] font-bold">Day {activePlan.dayNum}: {activePlan.name} — Visual Guide</div>
+              <div className="text-[12px] opacity-75">Tap image to toggle zoom</div>
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={() => setGuideZoom((z) => !z)} className="px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer border-0 text-white" style={{ background: "rgba(255,255,255,0.16)" }}>
+              <button onClick={() => setGuideZoom((z) => !z)} className="px-3 py-1 rounded-full text-[12.5px] font-bold cursor-pointer border-0 text-white" style={{ background: "rgba(255,255,255,0.16)" }}>
                 {guideZoom ? "Fit" : "Zoom +"}
               </button>
               <button onClick={() => setGuideOpen(false)} className="w-8 h-8 rounded-full font-bold cursor-pointer border-0 text-white" style={{ background: "rgba(255,255,255,0.18)" }}>×</button>

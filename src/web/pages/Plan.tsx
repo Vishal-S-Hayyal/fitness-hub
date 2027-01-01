@@ -70,7 +70,7 @@ export default function PlanPage({ refreshTick, onSaved }: { refreshTick: number
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold">Plan, Goals &amp; Audit</h1>
-        <a href="/auth/logout" className="text-xs text-[var(--muted)] underline">Sign out</a>
+        <a href="/auth/logout" className="text-[13px] text-[var(--muted)] underline">Sign out</a>
       </div>
 
       <div className="flex gap-2 overflow-x-auto no-scrollbar">
@@ -83,7 +83,7 @@ export default function PlanPage({ refreshTick, onSaved }: { refreshTick: number
           <button
             key={t.k}
             onClick={() => setSub(t.k as typeof sub)}
-            className={`whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+            className={`whitespace-nowrap px-3 py-1.5 rounded-lg text-[13px] font-semibold border cursor-pointer ${
               sub === t.k ? "bg-[var(--accent)] text-[#04140e] border-[var(--accent)]" : "bg-[var(--card)] border-[var(--border)] text-[var(--muted)]"
             }`}
           >
@@ -92,8 +92,8 @@ export default function PlanPage({ refreshTick, onSaved }: { refreshTick: number
         ))}
       </div>
 
-      {error && <div className="rounded-xl border border-[var(--rose)]/50 bg-[var(--card)] p-3 text-xs text-[var(--rose)]">{error}</div>}
-      {savedMsg && <div className="rounded-xl border border-[var(--accent)]/50 bg-[var(--card)] p-3 text-xs text-[var(--accent)]">{savedMsg}</div>}
+      {error && <div className="rounded-xl border border-[var(--rose)]/50 bg-[var(--card)] p-3 text-[13px] text-[var(--rose)]">{error}</div>}
+      {savedMsg && <div className="rounded-xl border border-[var(--accent)]/50 bg-[var(--card)] p-3 text-[13px] text-[var(--accent)]">{savedMsg}</div>}
 
       {sub === "split" && (
         <div className="space-y-3">
@@ -104,13 +104,13 @@ export default function PlanPage({ refreshTick, onSaved }: { refreshTick: number
               <div key={p.id} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="font-bold text-sm">{p.day_of_week} · {p.split_focus}</div>
-                  <span className="text-[11px] text-[var(--muted)]">{p.target_duration_min}</span>
+                  <span className="text-[12.5px] text-[var(--muted)]">{p.target_duration_min}</span>
                 </div>
-                <div className="space-y-1.5 text-xs">
+                <div className="space-y-1.5 text-[13px]">
                   {exs.map((e, i) => (
                     <div key={i} className={`flex items-center justify-between gap-2 py-1 border-t border-[var(--border)]/60 ${e.status === "stop" ? "opacity-55 line-through" : ""}`}>
                       <span>{e.name}</span>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                      <span className={`px-2 py-0.5 rounded text-[12px] font-semibold shrink-0 ${
                         e.status === "add" ? "bg-[var(--sky)]/20 text-[var(--sky)]"
                           : e.status === "stop" ? "bg-[var(--rose)]/20 text-[var(--rose)]"
                             : "bg-[var(--card-2)] text-[var(--muted)]"
@@ -127,7 +127,7 @@ export default function PlanPage({ refreshTick, onSaved }: { refreshTick: number
       )}
 
       {sub === "goals" && (
-        <form onSubmit={saveGoals} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3 text-xs">
+        <form onSubmit={saveGoals} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3 text-[13px]">
           {[
             { k: "daily_steps", label: "Daily Steps Target" },
             { k: "daily_protein_g", label: "Daily Protein (g)" },
@@ -160,17 +160,17 @@ export default function PlanPage({ refreshTick, onSaved }: { refreshTick: number
           {(data?.rules || []).map((r) => (
             <div key={r.id} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="font-bold text-xs sm:text-sm">{r.title}</div>
+                <div className="font-bold text-[13px] sm:text-sm">{r.title}</div>
                 <button
                   onClick={() => toggleRule(r.id, r.is_active !== 1)}
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold cursor-pointer ${
+                  className={`px-2.5 py-0.5 rounded-full text-[12.5px] font-bold cursor-pointer ${
                     r.is_active === 1 ? "bg-[var(--accent)]/20 text-[var(--accent)]" : "bg-[var(--card-2)] text-[var(--muted)]"
                   }`}
                 >
                   {r.is_active === 1 ? "ON" : "OFF"}
                 </button>
               </div>
-              <p className="text-xs text-[var(--muted)] leading-relaxed">{r.rule_text}</p>
+              <p className="text-[13px] text-[var(--muted)] leading-relaxed">{r.rule_text}</p>
             </div>
           ))}
         </div>
@@ -179,16 +179,16 @@ export default function PlanPage({ refreshTick, onSaved }: { refreshTick: number
       {sub === "sync" && (
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] divide-y divide-[var(--border)]">
           {runs.length === 0 ? (
-            <div className="p-4 text-xs text-[var(--muted)]">No sync runs logged yet. Tap Sync in the header to trigger your first run!</div>
+            <div className="p-4 text-[13px] text-[var(--muted)]">No sync runs logged yet. Tap Sync in the header to trigger your first run!</div>
           ) : (
             runs.map((r) => (
-              <div key={r.id} className="p-3.5 text-xs space-y-0.5">
+              <div key={r.id} className="p-3.5 text-[13px] space-y-0.5">
                 <div className="flex items-center justify-between">
                   <span className="font-bold uppercase">{r.trigger_type} · <span className={r.status === "ok" ? "text-[var(--accent)]" : r.status === "partial" ? "text-[var(--amber)]" : "text-[var(--rose)]"}>{r.status}</span></span>
                   <span className="text-[var(--muted)]">{fmtTimeAgo(r.started_at)}</span>
                 </div>
                 <div className="text-[var(--muted)]">Upserted: {r.rows_upserted} rows</div>
-                {r.error_summary && <div className="text-[var(--rose)] font-mono text-[11px] break-all">{r.error_summary}</div>}
+                {r.error_summary && <div className="text-[var(--rose)] font-mono text-[12.5px] break-all">{r.error_summary}</div>}
               </div>
             ))
           )}

@@ -58,9 +58,9 @@ export default function VitalsPage({ refreshTick }: { refreshTick: number }) {
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">Vitals &amp; Body</h1>
-      {error && <div className="rounded-xl border border-[var(--rose)]/40 bg-[var(--card)] p-3 text-xs text-[var(--rose)]">{error}</div>}
+      {error && <div className="rounded-xl border border-[var(--rose)]/40 bg-[var(--card)] p-3 text-[13px] text-[var(--rose)]">{error}</div>}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-[13px]">
         {[
           { label: "Resting HR", val: latest?.rhr_bpm ? `${latest.rhr_bpm} bpm` : "—", sub: latestScore?.rhr_zscore_14d != null ? `z: ${latestScore.rhr_zscore_14d}` : "14d baseline" },
           { label: "HRV (RMSSD)", val: latest?.hrv_ms ? `${latest.hrv_ms} ms` : "—", sub: latestScore?.hrv_zscore_14d != null ? `z: ${latestScore.hrv_zscore_14d}` : "14d baseline" },
@@ -72,15 +72,15 @@ export default function VitalsPage({ refreshTick }: { refreshTick: number }) {
           <div key={c.label} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-0.5">
             <div className="text-[var(--muted)]">{c.label}</div>
             <div className="text-lg font-bold tabular-nums">{c.val}</div>
-            <div className="text-[11px] text-[var(--muted)]">{c.sub}</div>
+            <div className="text-[12.5px] text-[var(--muted)]">{c.sub}</div>
           </div>
         ))}
       </div>
 
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-2">
-        <div className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">30-Day HRV &amp; Resting HR Trend</div>
+        <div className="text-[13px] font-bold uppercase tracking-wider text-[var(--muted)]">30-Day HRV &amp; Resting HR Trend</div>
         {chartData.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[var(--muted)]">No vitals synced yet.</div>
+          <div className="py-10 text-center text-[13px] text-[var(--muted)]">No vitals synced yet.</div>
         ) : (
           <div className="h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -98,7 +98,7 @@ export default function VitalsPage({ refreshTick }: { refreshTick: number }) {
       </section>
 
       <form onSubmit={saveBody} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
-        <div className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">Log Weight / Body Fat (Writes to Google Health v4)</div>
+        <div className="text-[13px] font-bold uppercase tracking-wider text-[var(--muted)]">Log Weight / Body Fat (Writes to Google Health v4)</div>
         <div className="grid grid-cols-2 gap-2">
           <input
             type="number" step="0.1" placeholder="Weight (kg)" value={weightKg} onChange={(e) => setWeightKg(e.target.value)}
@@ -109,7 +109,7 @@ export default function VitalsPage({ refreshTick }: { refreshTick: number }) {
             className="px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--card-2)] text-sm"
           />
         </div>
-        <button disabled={saving} className="w-full py-2.5 rounded-xl bg-[var(--accent)] text-[#04140e] text-xs font-bold cursor-pointer disabled:opacity-50">
+        <button disabled={saving} className="w-full py-2.5 rounded-xl bg-[var(--accent)] text-[#04140e] text-[13px] font-bold cursor-pointer disabled:opacity-50">
           {saving ? "Saving…" : "Save Body Metrics"}
         </button>
       </form>

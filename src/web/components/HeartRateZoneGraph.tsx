@@ -136,7 +136,7 @@ export default function HeartRateZoneGraph({
             />
           ))}
         </svg>
-        <div className="w-8 relative text-[10.5px] font-semibold text-[var(--muted)] tabular shrink-0 leading-none">
+        <div className="w-8 relative text-[12px] font-semibold text-[var(--muted)] tabular shrink-0 leading-none">
           <span className="absolute right-0" style={{ top: `${Math.max(0, yAt(ZONES.vigMax) - 5)}px` }}>{ZONES.vigMax}</span>
           <span className="absolute right-0" style={{ top: `${Math.max(12, yAt(ZONES.modMax) - 5)}px` }}>{ZONES.modMax}</span>
           <span className="absolute right-0" style={{ top: `${Math.max(24, yAt(ZONES.lightMax) - 5)}px` }}>{ZONES.lightMax}</span>
@@ -144,12 +144,12 @@ export default function HeartRateZoneGraph({
         </div>
       </div>
 
-      <div className="flex items-center justify-between pr-10 text-[11px] font-medium text-[var(--muted)] tabular">
+      <div className="flex items-center justify-between pr-10 text-[12.5px] font-medium text-[var(--muted)] tabular">
         <span>{startLbl}</span>
         <span>{endLbl}</span>
       </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1 text-[11px] font-semibold tabular pt-0.5">
+      <div className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1 text-[12.5px] font-semibold tabular pt-0.5">
         <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#38bdf8" }} />Light{lightCnt > 0 ? ` · ${lightCnt}m` : ""}</span>
         <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#4ade80" }} />Moderate{modCnt > 0 ? ` · ${modCnt}m` : ""}</span>
         <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#fbbf24" }} />Vigorous{vigCnt > 0 ? ` · ${vigCnt}m` : ""}</span>
