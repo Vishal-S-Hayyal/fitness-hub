@@ -446,7 +446,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
       >
         <div className="flex items-center justify-between text-[11px]">
           <span className="flex items-center gap-1.5 font-bold uppercase tracking-wider opacity-95">
-            <span>✦</span><span>Mentor Check</span><span className="opacity-75">›</span>
+            <span>✦</span><span>Daily Pulse</span><span className="opacity-75">›</span>
           </span>
           <button
             type="button"

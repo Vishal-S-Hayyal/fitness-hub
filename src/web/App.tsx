@@ -68,6 +68,7 @@ export default function App() {
   const [vSel, setVSel] = useState<"hrv" | "rhr" | "spo2" | "temp" | "resp">("hrv");
   const [vitalsList, setVitalsList] = useState<VitalRow[]>([]);
   const [latestWeight, setLatestWeight] = useState<number | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [hrData, setHrData] = useState<{
     date: string;
     samples: Array<{ ts: string; bpm: number }>;
@@ -128,6 +129,12 @@ export default function App() {
       zones: { below: number; fatBurn: number; cardio: number; peak: number };
     }>("/api/heart-rate")
       .then(setHrData)
+      .catch(() => {});
+    apiFetch<{ runs: Array<{ finished_at: string; status: string }> }>("/api/sync/runs")
+      .then((res) => {
+        const lastOk = (res.runs || []).find((r) => r.status === "ok" || r.status === "partial");
+        if (lastOk?.finished_at) setLastSyncedAt(lastOk.finished_at);
+      })
       .catch(() => {});
   }, [auth.authenticated, refreshTick]);
 
@@ -326,8 +333,17 @@ export default function App() {
       {/* Locked Top Toolbar */}
       <header className="px-4 pt-4 pb-2 flex items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-medium text-[var(--muted)] leading-none mb-1.5 truncate">
-            {nowISTHeader()} IST
+          <div className="text-[12.5px] font-medium text-[var(--muted)] leading-none mb-1.5 truncate">
+            {lastSyncedAt
+              ? `Synced ${new Date(lastSyncedAt).toLocaleString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                  weekday: "short",
+                  day: "numeric",
+                  month: "short",
+                  hour: "numeric",
+                  minute: "2-digit"
+                })} IST`
+              : `${nowISTHeader()} IST`}
           </div>
           <h1 className="text-[28px] font-bold tracking-tight leading-none">{ROUTE_TITLES[route]}</h1>
         </div>

@@ -244,10 +244,10 @@ export async function runIncrementalSync(
       fetchReconcilePaginated(accessToken, "daily-sleep-temperature-derivations", undefined, 15, 1),
       fetchReconcilePaginated(accessToken, "weight", undefined, 20, 1),
       fetchReconcilePaginated(accessToken, "body-fat", undefined, 20, 1),
-      fetchReconcilePaginated(accessToken, "heart-rate", `heart_rate.sample_time.physical_time >= "${shiftDateYmd(istToday, -1)}T00:00:00.000Z" AND heart_rate.sample_time.physical_time < "${endIso}"`, 1000, 1)
+      fetchReconcilePaginated(accessToken, "heart-rate", `heart_rate.sample_time.physical_time >= "${shiftDateYmd(istToday, -1)}T00:00:00.000Z" AND heart_rate.sample_time.physical_time < "${endIso}"`, 1000, 2)
     ]);
 
-  // Persist compact 5-min intraday HR samples for V Profile graph
+  // Persist 1-min intraday HR samples for V Profile & Workout Detail graphs (D1 has 5 GB headroom)
   if (hrRes.dataPoints.length > 0) {
     await env.DB.prepare(
       `CREATE TABLE IF NOT EXISTS heart_rate_samples (
@@ -266,7 +266,7 @@ export async function runIncrementalSync(
       if (!physical || !bpm || bpm < 30 || bpm > 230) continue;
       const ms = Date.parse(physical);
       if (Number.isNaN(ms)) continue;
-      const bucketMs = Math.floor(ms / (5 * 60_000)) * (5 * 60_000);
+      const bucketMs = Math.floor(ms / 60_000) * 60_000;
       const bucketIso = new Date(bucketMs).toISOString();
       const istMs = bucketMs + 5.5 * 3600_000;
       const dateStr = new Date(istMs).toISOString().slice(0, 10);

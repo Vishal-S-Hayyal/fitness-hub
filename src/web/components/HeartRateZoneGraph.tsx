@@ -150,10 +150,10 @@ export default function HeartRateZoneGraph({
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1 text-[11px] font-semibold tabular pt-0.5">
-        <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#38bdf8" }} />Light{lightCnt > 0 ? ` · ${lightCnt * 5}m` : ""}</span>
-        <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#4ade80" }} />Moderate{modCnt > 0 ? ` · ${modCnt * 5}m` : ""}</span>
-        <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#fbbf24" }} />Vigorous{vigCnt > 0 ? ` · ${vigCnt * 5}m` : ""}</span>
-        <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#fb7185" }} />Peak{peakCnt > 0 ? ` · ${peakCnt * 5}m` : ""}</span>
+        <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#38bdf8" }} />Light{lightCnt > 0 ? ` · ${lightCnt}m` : ""}</span>
+        <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#4ade80" }} />Moderate{modCnt > 0 ? ` · ${modCnt}m` : ""}</span>
+        <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#fbbf24" }} />Vigorous{vigCnt > 0 ? ` · ${vigCnt}m` : ""}</span>
+        <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{ background: "#fb7185" }} />Peak{peakCnt > 0 ? ` · ${peakCnt}m` : ""}</span>
       </div>
     </div>
   );

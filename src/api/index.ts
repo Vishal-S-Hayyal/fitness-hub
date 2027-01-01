@@ -544,8 +544,13 @@ app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
 export default {
   fetch: app.fetch,
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    // 30-minute rolling sync covering 30 days of all supported Google Health metrics
-    ctx.waitUntil(runIncrementalSync(env, "cron", 30));
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    // Tiered sync:
+    // - Every 30 min (:00, :30): refresh stale/historical metrics (90-day rolling window)
+    // - Every 15 min (:15, :45): refresh important/hot metrics (7-day window + 1-min HR)
+    const minute = new Date(controller.scheduledTime || Date.now()).getUTCMinutes();
+    const isDeepRefresh = minute % 30 === 0;
+    const lookbackDays = isDeepRefresh ? 90 : 7;
+    ctx.waitUntil(runIncrementalSync(env, "cron", lookbackDays));
   }
 } satisfies ExportedHandler<Env>;
