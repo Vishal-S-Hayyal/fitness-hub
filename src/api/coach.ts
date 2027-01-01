@@ -12,6 +12,14 @@ export interface CoachDraft {
     carbsGrams: number;
     fatGrams: number;
     fiberGrams: number;
+    ingredients?: Array<{
+      name: string;
+      caloriesKcal: number;
+      proteinGrams: number;
+      carbsGrams: number;
+      fatGrams: number;
+      fiberGrams: number;
+    }>;
   }>;
   hydration?: Array<{
     volumeMl: number;
@@ -483,7 +491,7 @@ Respond ONLY with a valid JSON object (no markdown fences):
   "reply": "Natural markdown response matching the user's message. When actually logging/breaking down a meal, include the 6-column table (| Item | Kcal | Prot | Carb | Fat | Fib | + TOTAL row) and concise running totals/remaining macros. If a meal photo/description is genuinely ambiguous, ask 2–3 quick clarifying questions and set draft=null.",
   "draft": null OR {
     "type": "logs",
-    "meals": [{ "mealName": "...", "mealType": "BREAKFAST|LUNCH|DINNER|SNACK", "caloriesKcal": 0, "proteinGrams": 0, "carbsGrams": 0, "fatGrams": 0, "fiberGrams": 0 }],
+    "meals": [{ "mealName": "...", "mealType": "BREAKFAST|LUNCH|DINNER|SNACK", "caloriesKcal": 0, "proteinGrams": 0, "carbsGrams": 0, "fatGrams": 0, "fiberGrams": 0, "ingredients": [{ "name": "...", "caloriesKcal": 0, "proteinGrams": 0, "carbsGrams": 0, "fatGrams": 0, "fiberGrams": 0 }] }],
     "hydration": [{ "volumeMl": 500, "drinkType": "water|chia_water" }],
     "workouts": [{ "name": "...", "exerciseType": "STRENGTH_TRAINING", "durationMin": 60, "notes": "..." }]
   } OR {

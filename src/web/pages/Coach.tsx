@@ -37,6 +37,12 @@ function renderSimpleMarkdown(md: string) {
   const blocks: React.ReactNode[] = [];
   let tableBuf: string[] = [];
 
+  const parseNum = (s?: string) => {
+    if (!s) return 0;
+    const m = s.replace(/\*/g, "").replace(/,/g, "").match(/-?\d+(\.\d+)?/);
+    return m ? Number(m[0]) : 0;
+  };
+
   const flushTable = (key: number) => {
     if (tableBuf.length < 2) {
       tableBuf.forEach((l, i) =>
@@ -49,6 +55,83 @@ function renderSimpleMarkdown(md: string) {
       .filter((l) => !/^\|?\s*[-:| ]+\|?\s*$/.test(l))
       .map((l) => l.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
     const [head, ...body] = rows;
+    const lowerHead = head.map((h) => h.replace(/\*/g, "").toLowerCase());
+    const idxKcal = lowerHead.findIndex((h) => h.includes("kcal") || h.includes("cal"));
+    const idxP = lowerHead.findIndex((h) => h.includes("prot"));
+    const idxC = lowerHead.findIndex((h) => h.includes("carb"));
+    const idxF = lowerHead.findIndex((h) => h.startsWith("fat") || h.includes(" fat"));
+    const idxFib = lowerHead.findIndex((h) => h.includes("fib"));
+
+    if (idxKcal >= 0 && idxP >= 0 && idxC >= 0 && idxF >= 0 && body.length > 0) {
+      const items = body
+        .filter((r) => !r[0]?.replace(/\*/g, "").toUpperCase().includes("TOTAL"))
+        .map((r) => ({
+          name: r[0].replace(/\*/g, "").trim(),
+          kcal: parseNum(r[idxKcal]),
+          p: parseNum(r[idxP]),
+          c: parseNum(r[idxC]),
+          f: parseNum(r[idxF]),
+          fib: idxFib >= 0 ? parseNum(r[idxFib]) : 0
+        }));
+      const totalRow = body.find((r) => r[0]?.replace(/\*/g, "").toUpperCase().includes("TOTAL"));
+      const totKcal = totalRow ? parseNum(totalRow[idxKcal]) : items.reduce((s, x) => s + x.kcal, 0);
+      const totP = totalRow ? parseNum(totalRow[idxP]) : items.reduce((s, x) => s + x.p, 0);
+      const totC = totalRow ? parseNum(totalRow[idxC]) : items.reduce((s, x) => s + x.c, 0);
+      const totF = totalRow ? parseNum(totalRow[idxF]) : items.reduce((s, x) => s + x.f, 0);
+      const totFib = totalRow && idxFib >= 0 ? parseNum(totalRow[idxFib]) : items.reduce((s, x) => s + x.fib, 0);
+      const safeTotKcal = Math.max(1, totKcal);
+
+      blocks.push(
+        <div key={`mc-${key}`} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="tabular">
+              <span className="text-[19px] font-extrabold">{Math.round(totKcal).toLocaleString()}</span>
+              <span className="text-[12px] text-[var(--muted)] ml-1">kcal</span>
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] font-bold tabular">
+              <span className="px-2 py-0.5 rounded-full" style={{ background: "rgba(45,212,191,0.16)", color: "var(--teal)" }}>{Math.round(totP)}g P</span>
+              <span className="px-2 py-0.5 rounded-full" style={{ background: "rgba(56,189,248,0.16)", color: "var(--sky)" }}>{Math.round(totC)}g C</span>
+              <span className="px-2 py-0.5 rounded-full" style={{ background: "rgba(251,146,60,0.16)", color: "var(--orange)" }}>{Math.round(totF)}g F</span>
+              <span className="px-2 py-0.5 rounded-full fh-soft text-[var(--muted)]">{Math.round(totFib)}g Fib</span>
+            </div>
+          </div>
+
+          <div className="space-y-2.5 pt-2 border-t border-[var(--border)]">
+            {items.map((it, idx) => {
+              const mKcal = Math.max(1, it.p * 4 + it.c * 4 + it.f * 9);
+              const pPct = Math.round(((it.p * 4) / mKcal) * 100);
+              const cPct = Math.round(((it.c * 4) / mKcal) * 100);
+              const fPct = Math.max(0, 100 - pPct - cPct);
+              const sharePct = Math.round((it.kcal / safeTotKcal) * 100);
+              return (
+                <div key={idx} className="space-y-1">
+                  <div className="flex items-baseline justify-between gap-2 text-[13px]">
+                    <span className="font-semibold truncate">{it.name}</span>
+                    <span className="tabular shrink-0 text-[12px] font-bold">
+                      {Math.round(it.kcal)} kcal <span className="text-[var(--muted)] font-normal">({sharePct}%)</span>
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full overflow-hidden flex bg-[var(--surface-2)]">
+                    {it.p > 0 && <div style={{ width: `${pPct}%`, background: "var(--teal)" }} />}
+                    {it.c > 0 && <div style={{ width: `${cPct}%`, background: "var(--sky)" }} />}
+                    {it.f > 0 && <div style={{ width: `${fPct}%`, background: "var(--orange)" }} />}
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] tabular text-[var(--muted)]">
+                    <span style={{ color: "var(--teal)" }}>{Math.round(it.p)}g P</span>
+                    <span style={{ color: "var(--sky)" }}>{Math.round(it.c)}g C</span>
+                    <span style={{ color: "var(--orange)" }}>{Math.round(it.f)}g F</span>
+                    {it.fib > 0 && <span>· {Math.round(it.fib)}g Fib</span>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+      tableBuf = [];
+      return;
+    }
+
     blocks.push(
       <div key={`t-${key}`} className="overflow-x-auto -mx-1 px-1">
         <table>
@@ -119,6 +202,14 @@ function formatCoachError(err: unknown, fallback: string): string {
   return raw;
 }
 
+interface DraftIngredient {
+  name: string;
+  caloriesKcal: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatGrams: number;
+  fiberGrams: number;
+}
 interface DraftMeal {
   mealName: string;
   mealType: "BREAKFAST" | "LUNCH" | "DINNER" | "SNACK";
@@ -127,6 +218,7 @@ interface DraftMeal {
   carbsGrams: number;
   fatGrams: number;
   fiberGrams: number;
+  ingredients?: DraftIngredient[];
 }
 interface DraftHydration {
   volumeMl: number;
@@ -262,7 +354,7 @@ function EditableDraftCard({
               ["C(g)", "carbsGrams"],
               ["F(g)", "fatGrams"],
               ["Fib", "fiberGrams"]
-            ] as Array<[string, keyof DraftMeal]>).map(([lbl, key]) => (
+            ] as Array<[string, "caloriesKcal" | "proteinGrams" | "carbsGrams" | "fatGrams" | "fiberGrams"]>).map(([lbl, key]) => (
               <label key={key} className="block space-y-0.5">
                 <span className="text-[11px] text-[var(--muted)] block">{lbl}</span>
                 <input
@@ -275,6 +367,30 @@ function EditableDraftCard({
               </label>
             ))}
           </div>
+          {m.ingredients && m.ingredients.length > 0 && (
+            <div className="pt-2 border-t border-[var(--border)] space-y-1.5">
+              {m.ingredients.map((ing, ii) => {
+                const mk = Math.max(1, ing.proteinGrams * 4 + ing.carbsGrams * 4 + ing.fatGrams * 9);
+                const pp = Math.round(((ing.proteinGrams * 4) / mk) * 100);
+                const cp = Math.round(((ing.carbsGrams * 4) / mk) * 100);
+                const fp = Math.max(0, 100 - pp - cp);
+                const share = Math.round((ing.caloriesKcal / Math.max(1, m.caloriesKcal)) * 100);
+                return (
+                  <div key={ii} className="space-y-0.5">
+                    <div className="flex items-center justify-between text-[11.5px] gap-2">
+                      <span className="truncate font-medium">{ing.name}</span>
+                      <span className="tabular shrink-0 text-[var(--muted)]">{Math.round(ing.caloriesKcal)} kcal · {share}%</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-[var(--surface)]">
+                      {ing.proteinGrams > 0 && <div style={{ width: `${pp}%`, background: "var(--teal)" }} />}
+                      {ing.carbsGrams > 0 && <div style={{ width: `${cp}%`, background: "var(--sky)" }} />}
+                      {ing.fatGrams > 0 && <div style={{ width: `${fp}%`, background: "var(--orange)" }} />}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       ))}
 

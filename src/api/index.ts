@@ -562,7 +562,9 @@ app.patch("/api/rules/:id", async (c) => {
 
 // --- AI Coach Chat & 1-Tap Confirm ---
 app.get("/api/coach/messages", async (c) => {
-  const rows = await c.env.DB.prepare("SELECT * FROM chat_messages ORDER BY id ASC LIMIT 60").all();
+  const rows = await c.env.DB.prepare(
+    "SELECT * FROM (SELECT * FROM chat_messages ORDER BY id DESC LIMIT 60) ORDER BY id ASC"
+  ).all();
   return c.json({ messages: rows.results || [] });
 });
 
@@ -573,6 +575,18 @@ app.post("/api/coach/chat", async (c) => {
     imageMimeType: z.string().optional()
   }).safeParse(await c.req.json());
   if (!body.success) return c.json({ error: body.error.flatten() }, 400);
+
+  // Guard against overlapping prompts that scramble user/assistant sequence
+  const latest = await c.env.DB.prepare(
+    "SELECT role, created_at FROM chat_messages ORDER BY id DESC LIMIT 1"
+  ).first<{ role: string; created_at: string }>();
+  if (latest && latest.role === "user") {
+    const ageMs = Date.now() - Date.parse(latest.created_at);
+    if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 25_000) {
+      return c.json({ error: "Still replying to your previous message — hang tight a few seconds." }, 409);
+    }
+  }
+
   const job = askCoach(c.env, body.data.message, body.data.imageBase64, body.data.imageMimeType);
   // Ensure the Worker completes the Gemini call and writes the reply to D1
   // even if the user switches tabs, locks their phone, or drops the connection.
