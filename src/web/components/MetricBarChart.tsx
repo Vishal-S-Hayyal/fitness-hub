@@ -278,7 +278,9 @@ export default function MetricBarChart({
   goalLabel,
   heightClass = "h-40",
   compact = false,
-  onSelectBar
+  onSelectBar,
+  onSwipePrev,
+  onSwipeNext
 }: {
   bars: ChartBar[];
   goal: number;
@@ -290,13 +292,26 @@ export default function MetricBarChart({
   heightClass?: string;
   compact?: boolean;
   onSelectBar?: (b: ChartBar) => void;
+  onSwipePrev?: () => void;
+  onSwipeNext?: () => void;
 }) {
   const safeMax = Math.max(1, yMax);
   const goalPct = goal > 0 ? Math.min(90, Math.max(8, Math.round((goal / safeMax) * 100))) : 0;
   const dense = bars.length > 16;
+  const touchStartX = React.useRef<number | null>(null);
 
   return (
-    <div className="w-full select-none">
+    <div
+      className="w-full select-none"
+      onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
+      onTouchEnd={(e) => {
+        if (touchStartX.current == null) return;
+        const dx = e.changedTouches[0].clientX - touchStartX.current;
+        touchStartX.current = null;
+        if (dx > 48 && onSwipePrev) onSwipePrev();
+        else if (dx < -48 && onSwipeNext) onSwipeNext();
+      }}
+    >
       <div className={`flex items-stretch gap-2.5 ${heightClass}`}>
         <div className={`relative flex-1 flex items-end ${dense ? "gap-[3px]" : "gap-1.5"} pb-0.5`}>
           {goal > 0 && (

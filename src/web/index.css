@@ -207,15 +207,17 @@ button:active {
   will-change: transform;
 }
 
-/* Solid Opaque Native Docked Android / iOS Bottom Tab Bar */
-.nav-bar {
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-  box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.06);
+/* Frosted Floating Pill Bottom Tab Bar with Fluid Scroll Auto-Hide */
+.nav-pill {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
 }
-html.dark .nav-bar {
-  background: var(--surface);
-  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.45);
+html.dark .nav-pill {
+  background: rgba(18, 25, 24, 0.94);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.56);
 }
 .fh-bottom-nav {
   position: fixed;
@@ -224,13 +226,41 @@ html.dark .nav-bar {
   width: 100%;
   max-width: 28rem;
   transform: translate3d(-50%, 0, 0);
+  padding: 6px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
   z-index: 30;
-  transition: transform 0.24s var(--ios-ease), opacity 0.18s ease;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
   will-change: transform, opacity;
 }
 .fh-bottom-nav.nav-hide {
-  transform: translate3d(-50%, 100%, 0);
+  transform: translate3d(-50%, calc(100% + 16px), 0);
   opacity: 0;
+}
+
+/* iOS Large-Title -> Slim Sticky Header */
+.fh-slim-header {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  width: 100%;
+  max-width: 28rem;
+  z-index: 25;
+  background: rgba(245, 248, 250, 0.9);
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  transform: translate3d(-50%, -100%, 0);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.22s var(--ios-ease), opacity 0.18s ease;
+}
+html.dark .fh-slim-header {
+  background: rgba(10, 14, 13, 0.9);
+}
+.fh-slim-header.show {
+  transform: translate3d(-50%, 0, 0);
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* Native iOS / Android Modal Bottom Sheet for V Profile */

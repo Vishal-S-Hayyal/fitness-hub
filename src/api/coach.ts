@@ -496,10 +496,37 @@ Respond ONLY with a valid JSON object (no markdown fences):
       new Set([primaryModel, "gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"])
     );
 
-    const historyContents = history.map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.content }]
-    }));
+    // Strictly sanitize history for Gemini REST API:
+    // 1. Skip synthetic fallback/error messages so they don't pollute context.
+    // 2. Merge consecutive same-role messages (Gemini rejects user->user or model->model with 400).
+    // 3. Ensure history starts with 'user' and ends with 'model' before appending the new 'user' turn.
+    const rawTurns = history
+      .filter((m) => {
+        const t = (m.content || "").trim();
+        if (!t) return false;
+        if (m.role === "assistant" && (
+          t.startsWith("AI Coach hit a temporary error") ||
+          t.startsWith("**GEMINI_API_KEY is not configured")
+        )) return false;
+        return true;
+      })
+      .map((m) => ({
+        role: m.role === "assistant" ? ("model" as const) : ("user" as const),
+        text: m.content.trim()
+      }));
+
+    const mergedTurns: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
+    for (const t of rawTurns) {
+      const prev = mergedTurns[mergedTurns.length - 1];
+      if (prev && prev.role === t.role) {
+        prev.parts[0].text += `\n\n${t.text}`;
+      } else {
+        mergedTurns.push({ role: t.role, parts: [{ text: t.text }] });
+      }
+    }
+    while (mergedTurns.length && mergedTurns[0].role !== "user") mergedTurns.shift();
+    while (mergedTurns.length && mergedTurns[mergedTurns.length - 1].role !== "model") mergedTurns.pop();
+    const historyContents = mergedTurns;
 
     const userParts: Array<Record<string, unknown>> = [{ text: userMessage }];
     if (imageBase64) {
@@ -510,7 +537,7 @@ Respond ONLY with a valid JSON object (no markdown fences):
     let succeeded = false;
 
     const apiKeyToUse = apiKey;
-    const callModel = (modelName: string) => {
+    const callModel = (modelName: string, includeThinking = true) => {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKeyToUse)}`;
       const isFlashLite = /flash-lite/i.test(modelName);
       const generationConfig: Record<string, unknown> = {
@@ -519,7 +546,7 @@ Respond ONLY with a valid JSON object (no markdown fences):
       };
       // Gemini Helium defaults to HIGH thinking, which can hang 60s+ and exhaust small output caps.
       // Use LOW for fast, responsive coaching chat without requiring thought-signature replay.
-      if (!isFlashLite) {
+      if (includeThinking && !isFlashLite) {
         generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
       }
       return fetch(url, {
@@ -540,7 +567,7 @@ Respond ONLY with a valid JSON object (no markdown fences):
       let errTxt = "";
 
       try {
-        resp = await callModel(candidate);
+        resp = await callModel(candidate, true);
       } catch (fetchErr) {
         lastStatus = 504;
         errTxt = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
@@ -552,15 +579,30 @@ Respond ONLY with a valid JSON object (no markdown fences):
         continue;
       }
 
+      // If a model rejects thinkingConfig with HTTP 400, retry once cleanly without it
+      if (!resp.ok && resp.status === 400 && !/flash-lite/i.test(candidate)) {
+        errTxt = await resp.text();
+        logJson("warn", "gemini_coach_400_retry", {
+          model: candidate,
+          body: errTxt.slice(0, 260)
+        });
+        try {
+          resp = await callModel(candidate, false);
+          errTxt = "";
+        } catch (retryErr) {
+          lastStatus = 504;
+          errTxt = retryErr instanceof Error ? retryErr.message : String(retryErr);
+          continue;
+        }
+      }
+
       if (!resp.ok && (resp.status === 429 || resp.status === 503)) {
         errTxt = await resp.text();
         const isDailyCap = /PerDay|daily|RPD|day/i.test(errTxt) && !/PerMinute|RPM/i.test(errTxt);
-        // Only fall back immediately if the model's daily cap is exhausted.
-        // For short per-minute bursts or 503 blips, retry the same superior model once first.
         if (!isDailyCap) {
           await new Promise((r) => setTimeout(r, 1500));
           try {
-            resp = await callModel(candidate);
+            resp = await callModel(candidate, true);
             errTxt = "";
           } catch (retryErr) {
             lastStatus = 504;

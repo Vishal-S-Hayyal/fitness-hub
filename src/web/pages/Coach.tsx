@@ -119,6 +119,176 @@ function formatCoachError(err: unknown, fallback: string): string {
   return raw;
 }
 
+interface DraftMeal {
+  mealName: string;
+  mealType: "BREAKFAST" | "LUNCH" | "DINNER" | "SNACK";
+  caloriesKcal: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatGrams: number;
+  fiberGrams: number;
+}
+interface DraftHydration {
+  volumeMl: number;
+  drinkType: "water" | "chia_water";
+}
+interface DraftWorkout {
+  name: string;
+  exerciseType: string;
+  durationMin: number;
+  notes?: string;
+}
+interface CoachDraft {
+  type: "logs" | "plan_update";
+  meals?: DraftMeal[];
+  hydration?: DraftHydration[];
+  workouts?: DraftWorkout[];
+  planUpdate?: {
+    dayOfWeek: string;
+    splitFocus?: string;
+    addExercise?: { name: string; weightNote: string; status: "keep" | "add" | "stop" };
+    removeExerciseName?: string;
+  };
+}
+
+function EditableDraftCard({
+  draft,
+  confirmed,
+  saving,
+  onConfirm
+}: {
+  draft: CoachDraft;
+  confirmed: boolean;
+  saving: boolean;
+  onConfirm: (edited: CoachDraft) => void;
+}) {
+  const [edited, setEdited] = useState<CoachDraft>(() => JSON.parse(JSON.stringify(draft)) as CoachDraft);
+
+  const updateMeal = (idx: number, patch: Partial<DraftMeal>) => {
+    setEdited((prev) => ({
+      ...prev,
+      meals: (prev.meals || []).map((m, i) => (i === idx ? { ...m, ...patch } : m))
+    }));
+  };
+  const updateHydration = (idx: number, volumeMl: number) => {
+    setEdited((prev) => ({
+      ...prev,
+      hydration: (prev.hydration || []).map((h, i) => (i === idx ? { ...h, volumeMl } : h))
+    }));
+  };
+  const updateWorkout = (idx: number, patch: Partial<DraftWorkout>) => {
+    setEdited((prev) => ({
+      ...prev,
+      workouts: (prev.workouts || []).map((w, i) => (i === idx ? { ...w, ...patch } : w))
+    }));
+  };
+
+  return (
+    <div className="rounded-2xl p-3.5 border border-[var(--teal)]/40 bg-[var(--surface)] space-y-3">
+      <div className="flex items-center justify-between">
+        <span className="text-[12.5px] font-bold text-[var(--teal)]">
+          {confirmed ? "Confirmed & Saved ✓" : "Review & Edit Before Saving"}
+        </span>
+        {!confirmed && <span className="text-[11.5px] text-[var(--muted)]">Tap values to adjust</span>}
+      </div>
+
+      {(edited.meals || []).map((m, idx) => (
+        <div key={`m-${idx}`} className="fh-soft rounded-xl p-2.5 space-y-2">
+          <div className="flex items-center gap-2">
+            <input
+              disabled={confirmed}
+              value={m.mealName}
+              onChange={(e) => updateMeal(idx, { mealName: e.target.value })}
+              className="flex-1 min-w-0 bg-transparent text-[13.5px] font-semibold focus:outline-none border-b border-[var(--border)] pb-0.5"
+            />
+            <span className="text-[11.5px] font-bold text-[var(--muted)] shrink-0">{m.mealType}</span>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5 text-center">
+            {([
+              ["kcal", "caloriesKcal"],
+              ["P(g)", "proteinGrams"],
+              ["C(g)", "carbsGrams"],
+              ["F(g)", "fatGrams"],
+              ["Fib", "fiberGrams"]
+            ] as Array<[string, keyof DraftMeal]>).map(([lbl, key]) => (
+              <label key={key} className="block space-y-0.5">
+                <span className="text-[11px] text-[var(--muted)] block">{lbl}</span>
+                <input
+                  type="number"
+                  disabled={confirmed}
+                  value={Number(m[key] ?? 0)}
+                  onChange={(e) => updateMeal(idx, { [key]: Number(e.target.value) || 0 })}
+                  className="w-full px-1 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[12.5px] font-bold tabular text-center focus:outline-none focus:border-[var(--teal)]"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+      ))}
+
+      {(edited.hydration || []).map((h, idx) => (
+        <div key={`h-${idx}`} className="fh-soft rounded-xl p-2.5 flex items-center justify-between gap-2">
+          <span className="text-[13px] font-semibold">{h.drinkType === "chia_water" ? "Chia Water" : "Water"}</span>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              disabled={confirmed}
+              value={h.volumeMl}
+              onChange={(e) => updateHydration(idx, Number(e.target.value) || 0)}
+              className="w-20 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[13px] font-bold tabular text-right focus:outline-none focus:border-[var(--teal)]"
+            />
+            <span className="text-[12.5px] text-[var(--muted)]">ml</span>
+          </div>
+        </div>
+      ))}
+
+      {(edited.workouts || []).map((w, idx) => (
+        <div key={`w-${idx}`} className="fh-soft rounded-xl p-2.5 flex items-center justify-between gap-2">
+          <input
+            disabled={confirmed}
+            value={w.name}
+            onChange={(e) => updateWorkout(idx, { name: e.target.value })}
+            className="flex-1 min-w-0 bg-transparent text-[13px] font-semibold focus:outline-none"
+          />
+          <div className="flex items-center gap-1 shrink-0">
+            <input
+              type="number"
+              disabled={confirmed}
+              value={w.durationMin}
+              onChange={(e) => updateWorkout(idx, { durationMin: Number(e.target.value) || 0 })}
+              className="w-16 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[13px] font-bold tabular text-right focus:outline-none"
+            />
+            <span className="text-[12px] text-[var(--muted)]">min</span>
+          </div>
+        </div>
+      ))}
+
+      {edited.type === "plan_update" && edited.planUpdate && (
+        <div className="fh-soft rounded-xl p-2.5 text-[13px] space-y-1">
+          <div className="font-semibold">Plan Edit · {edited.planUpdate.dayOfWeek}</div>
+          {edited.planUpdate.removeExerciseName && (
+            <div className="text-[var(--rose)]">− Remove: {edited.planUpdate.removeExerciseName}</div>
+          )}
+          {edited.planUpdate.addExercise && (
+            <div className="text-[var(--teal)]">+ Add: {edited.planUpdate.addExercise.name} ({edited.planUpdate.addExercise.weightNote})</div>
+          )}
+        </div>
+      )}
+
+      {!confirmed && (
+        <button
+          disabled={saving}
+          onClick={() => onConfirm(edited)}
+          className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-[var(--teal)] text-[#04140e] text-[13.5px] font-bold cursor-pointer disabled:opacity-50 border-0"
+        >
+          <Check className="w-4 h-4" />
+          {saving ? "Saving…" : "Confirm & Save"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
@@ -128,16 +298,37 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const initialScrolledRef = useRef(false);
 
-  const load = () => {
+  const scrollToBottom = (instant: boolean) => {
+    window.requestAnimationFrame(() => {
+      endRef.current?.scrollIntoView({ behavior: instant ? "instant" : "smooth", block: "end" });
+      if (instant) {
+        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+      }
+    });
+  };
+
+  const load = (isInitial = false) => {
     apiFetch<{ messages: ChatMsg[] }>("/api/coach/messages")
-      .then((res) => setMessages(res.messages))
+      .then((res) => {
+        setMessages(res.messages);
+        if (isInitial || !initialScrolledRef.current) {
+          initialScrolledRef.current = true;
+          window.setTimeout(() => scrollToBottom(true), 40);
+        } else {
+          window.setTimeout(() => scrollToBottom(false), 40);
+        }
+      })
       .catch((e) => setError(formatCoachError(e, "Failed to load chat")));
   };
-  useEffect(() => { load(); }, []);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, sending]);
+    initialScrolledRef.current = false;
+    load(true);
+  }, []);
+  useEffect(() => {
+    if (sending) scrollToBottom(false);
+  }, [sending]);
 
   const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -171,7 +362,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
           imageMimeType: currentImg?.mimeType
         })
       });
-      load();
+      load(false);
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       setError(formatCoachError(err, "Coach error"));
@@ -180,12 +371,15 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
     }
   };
 
-  const confirmDraft = async (msgId: number) => {
+  const confirmDraft = async (msgId: number, editedDraft: CoachDraft) => {
     setConfirmingId(msgId);
     setError(null);
     try {
-      await apiFetch(`/api/coach/confirm/${msgId}`, { method: "POST" });
-      load();
+      await apiFetch(`/api/coach/confirm/${msgId}`, {
+        method: "POST",
+        body: JSON.stringify({ draft: editedDraft })
+      });
+      load(false);
       onLogged();
     } catch (err) {
       setError(formatCoachError(err, "Could not confirm & save"));
@@ -195,14 +389,14 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   };
 
   return (
-    <div className="space-y-4 pb-24">
+    <div className="space-y-4 pb-32">
       {error && (
         <div className="rounded-2xl border border-[var(--rose)]/40 bg-[var(--card)] p-3.5 text-[13px] text-[var(--rose)]">
           {error}
         </div>
       )}
 
-      {/* Gemini-style Conversation Thread */}
+      {/* Gemini-style Full-Width Conversation Thread */}
       <div className="space-y-6 min-h-[240px]">
         {messages.length === 0 && !sending && (
           <div className="pt-12 text-center space-y-2">
@@ -216,9 +410,9 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
           </div>
         )}
         {messages.map((m) => {
-          let draft: Record<string, unknown> | null = null;
+          let draft: CoachDraft | null = null;
           if (m.draft_json) {
-            try { draft = JSON.parse(m.draft_json) as Record<string, unknown>; } catch { draft = null; }
+            try { draft = JSON.parse(m.draft_json) as CoachDraft; } catch { draft = null; }
           }
 
           if (m.role === "user") {
@@ -232,56 +426,39 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
           }
 
           return (
-            <div key={m.id} className="ios-msg flex items-start gap-2.5">
-              <div
-                className="w-6 h-6 mt-0.5 rounded-full inline-flex items-center justify-center shrink-0"
-                style={{ background: "var(--teal-soft)", color: "var(--teal)" }}
-                aria-hidden="true"
-              >
+            <div key={m.id} className="ios-msg space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--teal)]">
                 <Sparkles className="w-3.5 h-3.5" />
+                <span>Coach</span>
               </div>
-              <div className="min-w-0 flex-1 space-y-3">
+              <div className="space-y-3">
                 {renderSimpleMarkdown(m.content)}
                 {draft && (
-                  <div className="rounded-2xl p-3.5 border border-[var(--teal)]/40 bg-[var(--surface)] space-y-2.5">
-                    <div className="text-[13px] font-bold text-[var(--teal)]">
-                      {m.confirmed === 1 ? "Confirmed & Saved ✓" : "Ready to log — confirm?"}
-                    </div>
-                    {m.confirmed !== 1 && (
-                      <button
-                        disabled={confirmingId === m.id}
-                        onClick={() => confirmDraft(m.id)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--teal)] text-[#04140e] text-[13px] font-bold cursor-pointer disabled:opacity-50 border-0"
-                      >
-                        <Check className="w-4 h-4" />
-                        {confirmingId === m.id ? "Saving…" : "Confirm & Save"}
-                      </button>
-                    )}
-                  </div>
+                  <EditableDraftCard
+                    draft={draft}
+                    confirmed={m.confirmed === 1}
+                    saving={confirmingId === m.id}
+                    onConfirm={(edited) => confirmDraft(m.id, edited)}
+                  />
                 )}
               </div>
             </div>
           );
         })}
         {sending && (
-          <div className="ios-msg flex items-center gap-2.5">
-            <div
-              className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 animate-pulse"
-              style={{ background: "var(--teal-soft)", color: "var(--teal)" }}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-            </div>
-            <span className="text-[14.5px] text-[var(--muted)] animate-pulse">Thinking…</span>
+          <div className="ios-msg flex items-center gap-1.5 text-[var(--teal)] animate-pulse">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span className="text-[14px] text-[var(--muted)]">Thinking…</span>
           </div>
         )}
         <div ref={endRef} />
       </div>
 
-      {/* Fixed Opaque Composer docked cleanly above Bottom Tab Bar (zero overlap!) */}
+      {/* Fixed Opaque Composer above Floating Pill Bottom Nav */}
       <div
-        className="fixed left-1/2 -translate-x-1/2 w-full max-w-md z-20 px-3 py-2.5 border-t border-[var(--border)] space-y-1.5"
+        className="fixed left-1/2 -translate-x-1/2 w-full max-w-md z-20 px-3 py-2 border-t border-[var(--border)] space-y-1.5"
         style={{
-          bottom: "calc(62px + env(safe-area-inset-bottom, 0px))",
+          bottom: "calc(78px + env(safe-area-inset-bottom, 0px))",
           background: "var(--bg)"
         }}
       >

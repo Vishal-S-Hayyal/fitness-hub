@@ -490,7 +490,8 @@ app.post("/api/coach/confirm/:messageId", async (c) => {
   if (!row || !row.draft_json) return c.json({ error: "No pending draft found for this message." }, 404);
   if (row.confirmed === 1) return c.json({ error: "Already confirmed & saved." }, 409);
 
-  const draft = JSON.parse(row.draft_json) as CoachDraft;
+  const body = (await c.req.json().catch(() => ({}))) as { draft?: CoachDraft };
+  const draft = (body.draft && body.draft.type ? body.draft : JSON.parse(row.draft_json)) as CoachDraft;
   const saved: string[] = [];
   const today = getISTParts().dateStr;
 
@@ -580,6 +581,121 @@ app.get("/api/heart-rate", async (c) => {
     avg = Math.round(sum / samples.length);
   }
   return c.json({ date, samples, min, max, avg, zones });
+});
+
+// --- Personal Pattern Radar (Zero-LLM Deterministic D1 Insights) ---
+app.get("/api/insights", async (c) => {
+  const ist = getISTParts();
+  const start = shiftDateYmd(ist.dateStr, -29);
+  const [sleepRes, vitalsRes, actRes, scoresRes] = await Promise.all([
+    c.env.DB.prepare(
+      "SELECT date, duration_min, efficiency_pct FROM sleep_sessions WHERE date >= ? ORDER BY date DESC, (deep_min + rem_min + light_min) DESC, duration_min DESC"
+    ).bind(start).all<{ date: string; duration_min: number; efficiency_pct: number }>(),
+    c.env.DB.prepare(
+      "SELECT date, rhr_bpm, hrv_ms, spo2_pct FROM vitals_daily WHERE date >= ? ORDER BY date DESC"
+    ).bind(start).all<{ date: string; rhr_bpm: number | null; hrv_ms: number | null; spo2_pct: number | null }>(),
+    c.env.DB.prepare(
+      "SELECT date, steps, active_zone_minutes, total_calories_kcal FROM daily_activity WHERE date >= ? ORDER BY date DESC"
+    ).bind(start).all<{ date: string; steps: number; active_zone_minutes: number; total_calories_kcal: number }>(),
+    c.env.DB.prepare(
+      "SELECT date, calories_in, protein_g, fiber_g, water_ml, net_deficit_kcal, streak_qualified FROM daily_custom_scores WHERE date >= ? ORDER BY date DESC"
+    ).bind(start).all<{ date: string; calories_in: number; protein_g: number; fiber_g: number; water_ml: number; net_deficit_kcal: number; streak_qualified: number }>()
+  ]);
+
+  const avgNum = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  const mainSleep = new Map<string, { duration_min: number; efficiency_pct: number }>();
+  for (const s of sleepRes.results || []) {
+    if (!mainSleep.has(s.date) && s.duration_min > 0) mainSleep.set(s.date, s);
+  }
+  const vitalsByDate = new Map((vitalsRes.results || []).map((v) => [v.date, v]));
+  const actByDate = new Map((actRes.results || []).map((a) => [a.date, a]));
+
+  const insights: Array<{ id: string; tag: string; tone: "teal" | "amber" | "indigo" | "sky"; title: string; detail: string }> = [];
+
+  // 1. Sleep Efficiency -> HRV correlation
+  const highEffHrv: number[] = [];
+  const lowEffHrv: number[] = [];
+  for (const [d, s] of mainSleep.entries()) {
+    const v = vitalsByDate.get(d);
+    if (v?.hrv_ms == null) continue;
+    if (s.efficiency_pct >= 90) highEffHrv.push(v.hrv_ms);
+    else lowEffHrv.push(v.hrv_ms);
+  }
+  if (highEffHrv.length >= 3 && lowEffHrv.length >= 3) {
+    const diff = avgNum(highEffHrv)! - avgNum(lowEffHrv)!;
+    if (Math.abs(diff) >= 1.5) {
+      insights.push({
+        id: "sleep-hrv",
+        tag: "Sleep → HRV",
+        tone: diff > 0 ? "teal" : "amber",
+        title: `90%+ sleep efficiency links to ${diff > 0 ? "+" : ""}${diff.toFixed(1)} ms HRV`,
+        detail: `Avg ${avgNum(highEffHrv)!.toFixed(1)} ms across ${highEffHrv.length} high-eff nights vs ${avgNum(lowEffHrv)!.toFixed(1)} ms on ${lowEffHrv.length} lower nights.`
+      });
+    }
+  }
+
+  // 2. Resting HR drift vs 14d baseline
+  const prior14Rhr = Array.from({ length: 14 }, (_, i) => vitalsByDate.get(shiftDateYmd(ist.dateStr, -(i + 1)))?.rhr_bpm)
+    .filter((x): x is number => typeof x === "number");
+  const todayRhr = vitalsByDate.get(ist.dateStr)?.rhr_bpm ?? null;
+  if (todayRhr != null && prior14Rhr.length >= 5) {
+    const baseRhr = avgNum(prior14Rhr)!;
+    const delta = todayRhr - baseRhr;
+    if (Math.abs(delta) >= 2) {
+      insights.push({
+        id: "rhr-drift",
+        tag: "Recovery Signal",
+        tone: delta > 0 ? "amber" : "teal",
+        title: `Resting HR is ${delta > 0 ? "+" : ""}${delta.toFixed(1)} bpm vs 14d baseline`,
+        detail: `${todayRhr} bpm today vs ${baseRhr.toFixed(1)} bpm average (${prior14Rhr.length} days). ${delta > 2.5 ? "Worth prioritizing sleep & hydration today." : "Solid baseline recovery."}`
+      });
+    }
+  }
+
+  // 3. Steps impact on total calorie burn
+  const highStepBurn: number[] = [];
+  const lowStepBurn: number[] = [];
+  for (const a of actRes.results || []) {
+    if (a.date === ist.dateStr || a.total_calories_kcal <= 0) continue;
+    if (a.steps >= 10000) highStepBurn.push(a.total_calories_kcal);
+    else if (a.steps > 0) lowStepBurn.push(a.total_calories_kcal);
+  }
+  if (highStepBurn.length >= 3 && lowStepBurn.length >= 3) {
+    const diff = Math.round(avgNum(highStepBurn)! - avgNum(lowStepBurn)!);
+    if (diff >= 120) {
+      insights.push({
+        id: "steps-burn",
+        tag: "Activity Impact",
+        tone: "indigo",
+        title: `10k+ step days burn +${diff} kcal more`,
+        detail: `Avg ${Math.round(avgNum(highStepBurn)!).toLocaleString()} kcal (${highStepBurn.length}d) vs ${Math.round(avgNum(lowStepBurn)!).toLocaleString()} kcal (${lowStepBurn.length}d).`
+      });
+    }
+  }
+
+  // 4. Recent 7-day protein & hydration consistency
+  const loggedScores = (scoresRes.results || []).filter((s) => s.date !== ist.dateStr && s.calories_in > 0);
+  if (loggedScores.length >= 3) {
+    const protAvg = avgNum(loggedScores.slice(0, 7).map((s) => s.protein_g))!;
+    insights.push({
+      id: "protein-trend",
+      tag: "Nutrition Trend",
+      tone: protAvg >= 110 ? "teal" : "sky",
+      title: `Averaging ${Math.round(protAvg)}g protein on logged days`,
+      detail: `Based on your last ${Math.min(7, loggedScores.length)} logged days (${Math.round(avgNum(loggedScores.slice(0, 7).map((s) => s.fiber_g))!)}g avg fiber).`
+    });
+  }
+
+  // 5. Same-time pace baseline for steps today
+  const recent7Steps = Array.from({ length: 7 }, (_, i) => actByDate.get(shiftDateYmd(ist.dateStr, -(i + 1)))?.steps)
+    .filter((x): x is number => typeof x === "number" && x > 0);
+  const steps7Avg = recent7Steps.length ? Math.round(avgNum(recent7Steps)!) : null;
+
+  return c.json({
+    date: ist.dateStr,
+    steps7Avg,
+    insights: insights.slice(0, 3)
+  });
 });
 
 // Fallback: serve React SPA static assets

@@ -80,8 +80,12 @@ export default function App() {
   const vOpenYRef = useRef(0);
   const vOpenedAtRef = useRef(0);
 
-  // Direction-locked floating bottom nav
+  // Direction-locked floating bottom nav + iOS slim sticky header + pull-to-refresh
   const [navHidden, setNavHidden] = useState(false);
+  const [slimHeader, setSlimHeader] = useState(false);
+  const [showExactSync, setShowExactSync] = useState(false);
+  const [pullPx, setPullPx] = useState(0);
+  const pullStartYRef = useRef<number | null>(null);
   const navLastYRef = useRef(0);
 
   const showToast = (msg: string) => {
@@ -158,7 +162,7 @@ export default function App() {
     };
   }, [vOpen]);
 
-  // Direction-locked floating nav
+  // Direction-locked floating nav + iOS slim header on scroll
   useEffect(() => {
     let raf = false;
     const onScroll = () => {
@@ -167,6 +171,7 @@ export default function App() {
       requestAnimationFrame(() => {
         raf = false;
         const y = Math.max(0, window.scrollY);
+        setSlimHeader(y > 56);
         const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         const dy = y - navLastYRef.current;
         const atBottom = maxY > 40 && y >= maxY - 36;
@@ -175,9 +180,9 @@ export default function App() {
           navLastYRef.current = y;
           return;
         }
-        if (dy > 16) { setNavHidden(true); navLastYRef.current = y; }
-        else if (dy < -10) { setNavHidden(false); navLastYRef.current = y; }
-        else if (Math.abs(dy) > 12) { navLastYRef.current = y; }
+        if (dy > 14) { setNavHidden(true); navLastYRef.current = y; }
+        else if (dy < -8) { setNavHidden(false); navLastYRef.current = y; }
+        else if (Math.abs(dy) > 10) { navLastYRef.current = y; }
       });
     };
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -356,23 +361,103 @@ export default function App() {
   const outOfRangeCount = Object.values(vitalMap).filter((v) => !v.ok).length;
   const activeVital = vitalMap[vSel];
 
+  const syncAgeMin = lastSyncedAt ? Math.max(0, Math.round((Date.now() - Date.parse(lastSyncedAt)) / 60_000)) : null;
+  const syncAgeLabel =
+    syncAgeMin == null ? "Not synced" : syncAgeMin < 1 ? "Just now" : syncAgeMin < 60 ? `${syncAgeMin}m ago` : `${Math.round(syncAgeMin / 60)}h ago`;
+  const exactSyncLabel = lastSyncedAt
+    ? `${new Date(lastSyncedAt).toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        hour: "numeric",
+        minute: "2-digit"
+      })} IST`
+    : `${nowISTHeader()} IST`;
+  const dotColor = syncAgeMin == null || syncAgeMin > 90 ? "var(--amber)" : "var(--green)";
+
+  const onPullStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (window.scrollY <= 0 && !syncing && !vOpen) {
+      pullStartYRef.current = e.touches[0].clientY;
+    } else {
+      pullStartYRef.current = null;
+    }
+  };
+  const onPullMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (pullStartYRef.current == null || window.scrollY > 0) return;
+    const dy = e.touches[0].clientY - pullStartYRef.current;
+    if (dy > 0) {
+      setPullPx(Math.min(72, dy * 0.55));
+    }
+  };
+  const onPullEnd = () => {
+    if (pullPx >= 52 && !syncing) {
+      triggerSync("manual");
+    }
+    pullStartYRef.current = null;
+    setPullPx(0);
+  };
+
   return (
-    <div className="max-w-md mx-auto min-h-screen shell sm:border-x flex flex-col">
-      {/* Locked Top Toolbar */}
+    <div
+      className="max-w-md mx-auto min-h-screen shell sm:border-x flex flex-col"
+      onTouchStart={onPullStart}
+      onTouchMove={onPullMove}
+      onTouchEnd={onPullEnd}
+    >
+      {/* Pull-to-refresh elastic pill */}
+      {(pullPx > 8 || syncing) && (
+        <div
+          className="fixed top-2 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-full fh-card inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--teal)] pointer-events-none"
+          style={{
+            transform: `translate3d(-50%, ${syncing ? 8 : Math.min(28, pullPx * 0.4)}px, 0)`,
+            opacity: syncing ? 1 : Math.min(1, pullPx / 44)
+          }}
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
+          <span>{syncing ? "Syncing…" : pullPx >= 52 ? "Release to sync" : "Pull to sync"}</span>
+        </div>
+      )}
+
+      {/* iOS Large-Title -> Slim Sticky Header on Scroll */}
+      <div className={`fh-slim-header px-4 h-12 flex items-center justify-between gap-2 ${slimHeader ? "show" : ""}`}>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-[16px] font-bold tracking-tight truncate">{ROUTE_TITLES[route]}</span>
+          <span className="w-2 h-2 rounded-full shrink-0" style={{ background: dotColor }} />
+          <span className="text-[12px] text-[var(--muted)] tabular shrink-0">{syncAgeLabel}</span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            onClick={() => triggerSync("manual")}
+            disabled={syncing}
+            className="w-8 h-8 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0"
+            aria-label="Sync"
+          >
+            <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin text-[var(--teal)]" : "text-[var(--muted)]"}`} />
+          </button>
+          <button
+            onClick={toggleVProfile}
+            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[13px] font-bold cursor-pointer border-0 relative"
+            style={{ background: "var(--teal)", color: dark ? "#041514" : "#ffffff" }}
+            aria-label="Vitals Profile"
+          >
+            V
+          </button>
+        </div>
+      </div>
+
+      {/* Large Title Header */}
       <header className="px-4 pt-5 pb-3 flex items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-medium text-[var(--muted)] leading-none mb-1.5 truncate">
-            {lastSyncedAt
-              ? `Synced ${new Date(lastSyncedAt).toLocaleString("en-IN", {
-                  timeZone: "Asia/Kolkata",
-                  weekday: "short",
-                  day: "numeric",
-                  month: "short",
-                  hour: "numeric",
-                  minute: "2-digit"
-                })} IST`
-              : `${nowISTHeader()} IST`}
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowExactSync((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--muted)] leading-none mb-1.5 bg-transparent border-0 p-0 cursor-pointer max-w-full"
+            title="Tap for exact IST sync time"
+          >
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ background: dotColor }} />
+            <span className="truncate tabular">{showExactSync ? exactSyncLabel : syncAgeLabel}</span>
+          </button>
           <h1 className="text-[30px] font-extrabold tracking-tight leading-none">{ROUTE_TITLES[route]}</h1>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -580,12 +665,9 @@ export default function App() {
         {route === "/plan" && <PlanPage refreshTick={refreshTick} onSaved={() => setRefreshTick((t) => t + 1)} />}
       </main>
 
-      {/* Native Docked Android / iOS Bottom Tab Bar */}
-      <nav className={`fh-bottom-nav nav-bar ${navHidden && route !== "/coach" ? "nav-hide" : ""}`} aria-label="Main navigation">
-        <div
-          className="grid grid-cols-5 items-center px-1 pt-2"
-          style={{ paddingBottom: "calc(8px + env(safe-area-inset-bottom, 0px))" }}
-        >
+      {/* Frosted Floating Pill Bottom Tab Bar with Fluid Scroll Auto-Hide */}
+      <nav className={`fh-bottom-nav ${navHidden && route !== "/coach" ? "nav-hide" : ""}`} aria-label="Main navigation">
+        <div className="nav-pill rounded-full px-2 py-1.5 grid grid-cols-5 items-center pointer-events-auto">
           {([
             { r: "/", label: "Today", Icon: Home },
             { r: "/activity", label: "Activity", Icon: Activity },
@@ -599,13 +681,16 @@ export default function App() {
               <button
                 key={r}
                 onClick={() => navigate(r)}
-                className="flex flex-col items-center justify-center gap-1 py-1 cursor-pointer border-0 bg-transparent"
-                style={{ color: active ? "var(--teal)" : "var(--muted)" }}
+                className="flex flex-col items-center justify-center gap-0.5 py-1 rounded-full cursor-pointer border-0 bg-transparent transition-all"
+                style={{
+                  color: active ? "var(--teal)" : "var(--muted)",
+                  background: active && !isCoach ? "var(--teal-tint)" : "transparent"
+                }}
                 aria-current={active ? "page" : undefined}
               >
                 {isCoach ? (
                   <span
-                    className="w-9 h-9 -mt-2 rounded-full inline-flex items-center justify-center shadow-sm"
+                    className="w-9 h-9 rounded-full inline-flex items-center justify-center shadow-md"
                     style={{
                       background: active ? "var(--teal)" : "linear-gradient(135deg,#0d9488,#0891b2)",
                       color: "#fff"
@@ -614,9 +699,9 @@ export default function App() {
                     <Icon className="w-[18px] h-[18px]" />
                   </span>
                 ) : (
-                  <Icon className="w-[22px] h-[22px]" />
+                  <Icon className="w-[20px] h-[20px]" />
                 )}
-                <span className={`text-[12px] leading-none ${active ? "font-bold" : "font-medium"}`}>{label}</span>
+                {!isCoach && <span className={`text-[11px] leading-none mt-0.5 ${active ? "font-bold" : "font-medium"}`}>{label}</span>}
               </button>
             );
           })}

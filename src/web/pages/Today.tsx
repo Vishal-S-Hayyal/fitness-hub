@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { apiFetch, fmtHoursMin } from "../lib/api";
 import SleepHypnogram from "../components/SleepHypnogram";
 import type { Route } from "../App";
@@ -259,6 +259,11 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
   const [guideSrc, setGuideSrc] = useState<string>("/guides/push.jpg");
   const [guideZoom, setGuideZoom] = useState(false);
   const [loggingWater, setLoggingWater] = useState(false);
+  const [patternData, setPatternData] = useState<{
+    steps7Avg: number | null;
+    insights: Array<{ id: string; tag: string; tone: "teal" | "amber" | "indigo" | "sky"; title: string; detail: string }>;
+  } | null>(null);
+  const sleepSwipeStartRef = useRef<number | null>(null);
 
   const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
   const selectedDate = shiftYmd(todayIst, 0);
@@ -266,6 +271,12 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
   useEffect(() => {
     apiFetch<TodayPayload>(`/api/today?date=${selectedDate}`)
       .then(setData)
+      .catch(() => {});
+    apiFetch<{
+      steps7Avg: number | null;
+      insights: Array<{ id: string; tag: string; tone: "teal" | "amber" | "indigo" | "sky"; title: string; detail: string }>;
+    }>("/api/insights")
+      .then(setPatternData)
       .catch(() => {});
   }, [selectedDate, refreshTick]);
 
@@ -387,18 +398,41 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
     ...(data?.workouts || []).map((w) => ({ id: `w-${w.id}`, icon: "🏋️", title: w.name, meta: `${w.duration_min}m · ${w.active_kcal} kcal` }))
   ];
 
+  const istNow = new Date(Date.now() + 5.5 * 3600 * 1000);
+  const istHour = istNow.getUTCHours();
+  const isMorning = istHour >= 5 && istHour < 12;
+  const isEvening = istHour >= 20 || istHour < 5;
+  const phaseLabel = hometown ? "Recovery" : isMorning ? "Morning Brief" : isEvening ? "Evening Wrap" : "Midday Pace";
+  const expectedStepsNow = patternData?.steps7Avg
+    ? Math.round(patternData.steps7Avg * Math.min(1, Math.max(0.15, (istHour - 7) / 14)))
+    : null;
+  const stepPaceDelta = expectedStepsNow != null ? steps - expectedStepsNow : null;
+
   const mentorHeadline = hometown
     ? "Recovery mode — no strict caps"
     : overBurn
     ? "Over burn — easy recovery move"
+    : isMorning
+    ? (sl ? `Slept ${fmtHoursMin(sl.duration_min)} · ${readyScore ?? "—"} readiness` : "Morning check-in ready")
+    : isEvening
+    ? (kcalIn > 0 && kcalBurn - kcalIn >= 700 ? "Streak locked for tonight ✓" : "Evening check — close your day")
     : steps >= stepsGoal
     ? "Steps hit — lock protein & deficit"
-    : "On track — add one brisk walk";
+    : stepPaceDelta != null && stepPaceDelta >= 500
+    ? `Ahead of pace (+${stepPaceDelta.toLocaleString()} steps)`
+    : stepPaceDelta != null && stepPaceDelta <= -800
+    ? `${Math.abs(stepPaceDelta).toLocaleString()} steps behind usual pace`
+    : "Steady pace — keep moving";
+
   const mentorBody = hometown
     ? "Rest easy. Soft 10k walk optional, zone 0m ok, eat freely and stay hydrated (2.5 L goal)."
     : tone === "honest"
-    ? `${sl ? `Sleep ${fmtHoursMin(sl.duration_min)} (${sl.efficiency_pct}% eff) · ` : ""}${Math.max(0, stepsGoal - steps).toLocaleString()} steps & ${Math.max(0, protGoal - prot)}g protein left.`
-    : `${data?.streak?.current || 0}-day streak alive! Solid telemetry today — one focused walk closes it cleanly.`;
+    ? isMorning
+      ? `${data?.vitals?.hrv_ms ? `HRV ${data.vitals.hrv_ms} ms · ` : ""}${sl ? `${sl.efficiency_pct}% sleep eff · ` : ""}${stepsGoal.toLocaleString()} steps & ${protGoal}g protein ahead.`
+      : isEvening
+      ? `${Math.max(0, 700 - (kcalBurn - kcalIn)).toLocaleString()} kcal deficit gap · ${Math.max(0, protGoal - prot)}g protein & ${Math.max(0, Math.round(30 - fiberG))}g fiber left.`
+      : `${Math.max(0, stepsGoal - steps).toLocaleString()} steps & ${Math.max(0, protGoal - prot)}g protein left today.`
+    : `${data?.streak?.current || 0}-day streak alive! Solid momentum — stay consistent.`;
 
   return (
     <div className="space-y-3.5">
@@ -467,7 +501,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
       >
         <div className="flex items-center justify-between text-[12.5px]">
           <span className="flex items-center gap-1.5 font-bold uppercase tracking-wider opacity-95">
-            <span>✦</span><span>Daily Pulse</span><span className="opacity-75">›</span>
+            <span>✦</span><span>{phaseLabel}</span><span className="opacity-75">›</span>
           </span>
           <button
             type="button"
@@ -505,6 +539,30 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
           </div>
         </button>
       </div>
+
+      {/* 2C. Personal Pattern Radar (Zero-LLM D1 Correlations) */}
+      {patternData && patternData.insights.length > 0 && (
+        <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1">
+          {patternData.insights.map((ins) => {
+            const accent =
+              ins.tone === "amber" ? "var(--amber)" :
+              ins.tone === "indigo" ? "var(--indigo)" :
+              ins.tone === "sky" ? "var(--sky)" : "var(--teal)";
+            return (
+              <div
+                key={ins.id}
+                className="min-w-[235px] max-w-[260px] shrink-0 fh-card rounded-2xl p-3.5 space-y-1"
+              >
+                <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: accent }}>
+                  {ins.tag}
+                </div>
+                <div className="text-[13.5px] font-bold leading-snug">{ins.title}</div>
+                <div className="text-[12px] text-[var(--muted)] leading-snug">{ins.detail}</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* 3. Side-by-Side Cut/Balance Meter & Sip Tracker */}
       <div className="grid grid-cols-2 gap-3">
@@ -585,9 +643,17 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
         </div>
       </div>
 
-      {/* 4. Compact Sleep Card — omni-clickable to /sleep, independent ‹ › arrows */}
+      {/* 4. Compact Sleep Card — omni-clickable to /sleep, swipe left/right or ‹ › */}
       <div
         onClick={() => onNavigate("/sleep")}
+        onTouchStart={(e) => { sleepSwipeStartRef.current = e.touches[0].clientX; }}
+        onTouchEnd={(e) => {
+          if (sleepSwipeStartRef.current == null) return;
+          const dx = e.changedTouches[0].clientX - sleepSwipeStartRef.current;
+          sleepSwipeStartRef.current = null;
+          if (dx > 50) setSleepOffset((v) => Math.max(0, Math.min(Math.max(0, sleepHistory.length - 1), v + 1)));
+          else if (dx < -50) setSleepOffset((v) => Math.max(0, v - 1));
+        }}
         className="fh-card rounded-3xl p-4 space-y-2.5 cursor-pointer"
         role="button"
         tabIndex={0}
