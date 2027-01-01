@@ -1,5 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Activity as ActivityIcon, Bike, Dumbbell, Flame, Footprints, RotateCcw, Trees, Waves } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import MetricBarChart, {
+  buildCalendarSeries,
+  fmtShortDate,
+  stepDaysForRange,
+  type ChartRange
+} from "../components/MetricBarChart";
 import type { Route } from "../App";
 
 interface Props {
@@ -34,78 +41,89 @@ interface DetectedRow {
   reason: string | null;
 }
 
-const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const DAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-function parseYmd(ymd: string): Date {
-  const [y, m, d] = ymd.split("-").map(Number);
-  return new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
-}
-
-function fmtShortDate(ymd: string): string {
-  const dt = parseYmd(ymd);
-  return `${dt.getUTCDate()} ${MONTHS_SHORT[dt.getUTCMonth()]}`;
-}
-
-function fmtRangeHeader(startYmd: string, endYmd: string, isMonths = false): string {
-  if (!startYmd || !endYmd) return "Today";
-  const a = parseYmd(startYmd);
-  const b = parseYmd(endYmd);
-  if (isMonths) {
-    return `${MONTHS_SHORT[a.getUTCMonth()]} ${a.getUTCFullYear()}–${MONTHS_SHORT[b.getUTCMonth()]} ${b.getUTCFullYear()}`;
-  }
-  if (a.getUTCFullYear() === b.getUTCFullYear()) {
-    if (a.getUTCMonth() === b.getUTCMonth()) {
-      return `${a.getUTCDate()}–${b.getUTCDate()} ${MONTHS_SHORT[b.getUTCMonth()]} ${b.getUTCFullYear()}`;
-    }
-    return `${a.getUTCDate()} ${MONTHS_SHORT[a.getUTCMonth()]}–${b.getUTCDate()} ${MONTHS_SHORT[b.getUTCMonth()]} ${b.getUTCFullYear()}`;
-  }
-  return `${a.getUTCDate()} ${MONTHS_SHORT[a.getUTCMonth()]} ${a.getUTCFullYear()}–${b.getUTCDate()} ${MONTHS_SHORT[b.getUTCMonth()]} ${b.getUTCFullYear()}`;
-}
-
-function workoutEmoji(name: string): string {
+function WorkoutIcon({ name }: { name: string }) {
   const n = name.toLowerCase();
-  if (n.includes("run") || n.includes("jog")) return "🏃";
-  if (n.includes("walk")) return "🚶";
-  if (n.includes("cycle") || n.includes("bike")) return "🚴";
-  if (n.includes("swim")) return "🏊";
-  if (n.includes("yard") || n.includes("garden")) return "🌿";
-  if (n.includes("yoga") || n.includes("stretch")) return "🧘";
-  return "🏋️";
+  const cls = "w-5 h-5";
+  if (n.includes("walk") || n.includes("run") || n.includes("jog")) return <Footprints className={cls} />;
+  if (n.includes("cycle") || n.includes("bike")) return <Bike className={cls} />;
+  if (n.includes("swim")) return <Waves className={cls} />;
+  if (n.includes("yard") || n.includes("garden") || n.includes("hike")) return <Trees className={cls} />;
+  if (n.includes("cardio") || n.includes("hiit")) return <Flame className={cls} />;
+  if (n.includes("weight") || n.includes("strength") || n.includes("lift")) return <Dumbbell className={cls} />;
+  return <ActivityIcon className={cls} />;
 }
 
-function GoalBadge() {
+function PeriodNav({
+  offset,
+  onPrev,
+  onNext,
+  onReset,
+  size = "md"
+}: {
+  offset: number;
+  onPrev: () => void;
+  onNext: () => void;
+  onReset: () => void;
+  size?: "sm" | "md";
+}) {
+  const btn = size === "md" ? "w-9 h-9 text-[22px]" : "w-8 h-8 text-[18px]";
   return (
-    <span
-      className="inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-black leading-none shrink-0"
-      style={{ background: "#4ade80", color: "#052e16" }}
-      aria-label="Goal met"
-    >
-      ✓
-    </span>
+    <div className="flex items-center gap-1.5 shrink-0">
+      <button
+        type="button"
+        onClick={onPrev}
+        className={`${btn} rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 leading-none font-medium`}
+        aria-label="Previous period"
+      >
+        ‹
+      </button>
+      <button
+        type="button"
+        onClick={onNext}
+        disabled={offset === 0}
+        className={`${btn} rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 leading-none font-medium disabled:opacity-30`}
+        aria-label="Next period"
+      >
+        ›
+      </button>
+      {offset > 0 && (
+        <button
+          type="button"
+          onClick={onReset}
+          className={`${size === "md" ? "w-9 h-9" : "w-8 h-8"} rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0`}
+          aria-label="Back to today"
+          title="Back to today"
+        >
+          <RotateCcw className="w-4 h-4 text-[var(--muted)]" />
+        </button>
+      )}
+    </div>
   );
 }
 
 export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: Props) {
-  const [range, setRange] = useState<"D" | "W" | "M" | "3M">("M");
+  const [range, setRange] = useState<ChartRange>("W");
   const [mode, setMode] = useState<"official" | "shadow">("official");
+  const [showAllWorkouts, setShowAllWorkouts] = useState(false);
+
   const [daily, setDaily] = useState<DailyRow[]>([]);
   const [workouts, setWorkouts] = useState<WorkoutRow[]>([]);
   const [detected, setDetected] = useState<DetectedRow[]>([]);
   const [readyOpen, setReadyOpen] = useState(false);
 
-  // Always allow browsing at least 30 days back independently per metric
+  // Independent period offsets per metric so each card browses freely
   const [stepsOffset, setStepsOffset] = useState(0);
+  const [distOffset, setDistOffset] = useState(0);
+  const [activeOffset, setActiveOffset] = useState(0);
+  const [totalOffset, setTotalOffset] = useState(0);
   const [azmOffset, setAzmOffset] = useState(0);
 
   const [vitals, setVitals] = useState<{ hrv_ms: number | null; rhr_bpm: number | null } | null>(null);
   const [sleepEff, setSleepEff] = useState<number | null>(null);
 
-  const fetchDays = range === "3M" ? 90 : 30;
-
+  // Always fetch up to 90 days so D/W/M/3M history is ready immediately
   useEffect(() => {
-    apiFetch<{ daily: DailyRow[]; workouts: WorkoutRow[]; detected: DetectedRow[] }>(`/api/activity?days=${fetchDays}`)
+    apiFetch<{ daily: DailyRow[]; workouts: WorkoutRow[]; detected: DetectedRow[] }>("/api/activity?days=90")
       .then((res) => {
         setDaily(res.daily || []);
         setWorkouts(res.workouts || []);
@@ -118,168 +136,72 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
         setSleepEff(res.sleep?.efficiency_pct ?? null);
       })
       .catch(() => {});
-  }, [fetchDays, refreshTick]);
+  }, [refreshTick]);
 
-  const emptyDay: DailyRow = { date: "Today", steps: 0, distance_km: 0, active_minutes: 0, active_zone_minutes: 0, active_burn_kcal: 0, total_calories_kcal: 0 };
-  const stepsCur = daily[Math.max(0, daily.length - 1 - stepsOffset)] || emptyDay;
-  const azmCur = daily[Math.max(0, daily.length - 1 - azmOffset)] || emptyDay;
-
-  const STEP_GOAL = 12000;
-  const AZM_GOAL = 45;
-
-  // Build chart slice depending on D / W / M / 3M
-  const stepsChart = useMemo(() => {
-    if (!daily.length) {
-      return {
-        bars: [] as Array<{ key: string; label: string; value: number; subLabel?: string; met: boolean; selected?: boolean }>,
-        rangeLabel: "No data yet",
-        heroVal: 0,
-        heroUnit: "steps",
-        goalDays: 0,
-        totalSteps: 0,
-        yMax: STEP_GOAL,
-        midVal: Math.round(STEP_GOAL / 2)
-      };
+  const maps = useMemo(() => {
+    const steps = new Map<string, number>();
+    const dist = new Map<string, number>();
+    const active = new Map<string, number>();
+    const total = new Map<string, number>();
+    const azm = new Map<string, number>();
+    for (const d of daily) {
+      steps.set(d.date, d.steps || 0);
+      dist.set(d.date, d.distance_km || 0);
+      active.set(d.date, d.active_burn_kcal || 0);
+      total.set(d.date, d.total_calories_kcal || 0);
+      azm.set(d.date, d.active_zone_minutes || 0);
     }
-
-    if (range === "D") {
-      // Show 15-day bar context centered up to today, highlighting selected day
-      const slice = daily.slice(-15);
-      const yMax = Math.max(STEP_GOAL * 1.15, ...slice.map((d) => d.steps));
-      const bars = slice.map((d, i) => {
-        const dt = parseYmd(d.date);
-        const showLabel = i === 0 || i === slice.length - 1 || i % 3 === 0;
-        return {
-          key: d.date,
-          label: `${fmtShortDate(d.date)}: ${d.steps.toLocaleString()} steps`,
-          value: d.steps,
-          subLabel: showLabel ? `${dt.getUTCDate()}` : undefined,
-          met: d.steps >= STEP_GOAL,
-          selected: d.date === stepsCur.date
-        };
-      });
-      return {
-        bars,
-        rangeLabel: stepsCur.date !== "Today" ? `${fmtShortDate(stepsCur.date)} ${parseYmd(stepsCur.date).getUTCFullYear()}` : "Today",
-        heroVal: stepsCur.steps,
-        heroUnit: "/ 12,000 steps",
-        goalDays: slice.filter((d) => d.steps >= STEP_GOAL).length,
-        totalSteps: slice.reduce((s, d) => s + d.steps, 0),
-        yMax,
-        midVal: Math.round(yMax / 2)
-      };
-    }
-
-    if (range === "W" || range === "M") {
-      const winSize = range === "W" ? 7 : 30;
-      const slice = daily.slice(-winSize);
-      const avg = Math.round(slice.reduce((s, d) => s + d.steps, 0) / Math.max(1, slice.length));
-      const yMax = Math.max(STEP_GOAL * 1.15, ...slice.map((d) => d.steps));
-      const bars = slice.map((d, i) => {
-        const dt = parseYmd(d.date);
-        const showLabel =
-          range === "W"
-            ? true
-            : i === 0 || i === slice.length - 1 || dt.getUTCDate() === 1 || dt.getUTCDate() === 10 || dt.getUTCDate() === 20;
-        return {
-          key: d.date,
-          label: `${fmtShortDate(d.date)}: ${d.steps.toLocaleString()} steps`,
-          value: d.steps,
-          subLabel: showLabel ? (range === "W" ? DAYS_SHORT[dt.getUTCDay()] : `${dt.getUTCDate()}`) : undefined,
-          met: d.steps >= STEP_GOAL
-        };
-      });
-      return {
-        bars,
-        rangeLabel: fmtRangeHeader(slice[0].date, slice[slice.length - 1].date),
-        heroVal: avg,
-        heroUnit: "steps per day (avg)",
-        goalDays: slice.filter((d) => d.steps >= STEP_GOAL).length,
-        totalSteps: slice.reduce((s, d) => s + d.steps, 0),
-        yMax,
-        midVal: Math.round(yMax / 2)
-      };
-    }
-
-    // 3M: group into weekly average pill bars with month labels at bottom + goal badges
-    const weeks: Array<{ start: string; end: string; days: DailyRow[] }> = [];
-    for (let i = 0; i < daily.length; i += 7) {
-      const chunk = daily.slice(i, i + 7);
-      if (chunk.length) weeks.push({ start: chunk[0].date, end: chunk[chunk.length - 1].date, days: chunk });
-    }
-    const wkAvgs = weeks.map((w) => Math.round(w.days.reduce((s, d) => s + d.steps, 0) / w.days.length));
-    const yMax = Math.max(STEP_GOAL * 1.15, ...wkAvgs);
-    let lastMonth = -1;
-    const bars = weeks.map((w, i) => {
-      const dt = parseYmd(w.start);
-      const m = dt.getUTCMonth();
-      const showLabel = m !== lastMonth;
-      lastMonth = m;
-      return {
-        key: w.start,
-        label: `${fmtRangeHeader(w.start, w.end)}: ${wkAvgs[i].toLocaleString()} avg`,
-        value: wkAvgs[i],
-        subLabel: showLabel ? MONTHS_LONG[m].slice(0, 3) : undefined,
-        met: wkAvgs[i] >= STEP_GOAL
-      };
-    });
-    const avgAll = Math.round(daily.reduce((s, d) => s + d.steps, 0) / Math.max(1, daily.length));
-    return {
-      bars,
-      rangeLabel: fmtRangeHeader(daily[0].date, daily[daily.length - 1].date, true),
-      heroVal: avgAll,
-      heroUnit: "steps per day (avg)",
-      goalDays: daily.filter((d) => d.steps >= STEP_GOAL).length,
-      totalSteps: daily.reduce((s, d) => s + d.steps, 0),
-      yMax,
-      midVal: Math.round(yMax / 2)
-    };
-  }, [daily, range, stepsCur.date, stepsCur.steps]);
-
-  // Weekly Daily Average breakdown rows (like Google Health screenshots)
-  const weeklyRows = useMemo(() => {
-    if (!daily.length) return [];
-    const rev = [...daily].reverse();
-    const groups: Array<{ title: string; avg: number; met: boolean }> = [];
-    for (let i = 0; i < Math.min(28, rev.length); i += 7) {
-      const chunk = rev.slice(i, i + 7);
-      const avg = Math.round(chunk.reduce((s, d) => s + d.steps, 0) / chunk.length);
-      const start = chunk[chunk.length - 1].date;
-      const end = chunk[0].date;
-      groups.push({
-        title: i === 0 ? "This week" : fmtRangeHeader(start, end),
-        avg,
-        met: avg >= STEP_GOAL
-      });
-    }
-    return groups;
+    return { steps, dist, active, total, azm };
   }, [daily]);
 
-  const goalLinePct = Math.min(92, Math.max(8, Math.round((STEP_GOAL / Math.max(1, stepsChart.yMax)) * 100)));
+  const STEP_GOAL = 12000;
+  const DIST_GOAL = 8;
+  const ACTIVE_GOAL = 600;
+  const TOTAL_GOAL = 2700;
+  const AZM_GOAL = 45;
 
-  const azmSlice = range === "W" ? daily.slice(-7) : range === "M" ? daily.slice(-30) : daily;
-  const azmVal = range === "D"
-    ? azmCur.active_zone_minutes
-    : azmSlice.length ? Math.round(azmSlice.reduce((s, d) => s + d.active_zone_minutes, 0) / azmSlice.length) : 0;
-  const azmPct = Math.min(100, Math.round((azmVal / AZM_GOAL) * 100));
-  const azmMod = Math.round(azmVal * 0.65);
-  const azmVig = Math.max(0, azmVal - azmMod);
+  const stepsSeries = useMemo(
+    () => buildCalendarSeries(maps.steps, range, stepsOffset, STEP_GOAL, (v) => Math.round(v).toLocaleString(), "steps"),
+    [maps.steps, range, stepsOffset]
+  );
+  const distSeries = useMemo(
+    () => buildCalendarSeries(maps.dist, range, distOffset, DIST_GOAL, (v) => v.toFixed(1), "km"),
+    [maps.dist, range, distOffset]
+  );
+  const activeSeries = useMemo(
+    () => buildCalendarSeries(maps.active, range, activeOffset, ACTIVE_GOAL, (v) => Math.round(v).toLocaleString(), "kcal"),
+    [maps.active, range, activeOffset]
+  );
+  const totalSeries = useMemo(
+    () => buildCalendarSeries(maps.total, range, totalOffset, TOTAL_GOAL, (v) => Math.round(v).toLocaleString(), "kcal"),
+    [maps.total, range, totalOffset]
+  );
+  const azmSeries = useMemo(
+    () => buildCalendarSeries(maps.azm, range, azmOffset, AZM_GOAL, (v) => String(Math.round(v)), "min"),
+    [maps.azm, range, azmOffset]
+  );
 
   const readyScore = sleepEff ? Math.min(95, Math.round(sleepEff * 0.8)) : 76;
   const circ = 2 * Math.PI * 22;
 
-  const totalWoKcal = workouts.reduce((s, w) => s + (w.active_kcal || 0), 0);
-  const totalWoMin = workouts.reduce((s, w) => s + (w.duration_min || 0), 0);
+  const visibleWorkouts = showAllWorkouts ? workouts : workouts.slice(0, 3);
+  const resetAllOffsets = () => {
+    setStepsOffset(0);
+    setDistOffset(0);
+    setActiveOffset(0);
+    setTotalOffset(0);
+    setAzmOffset(0);
+  };
 
   return (
     <div className="space-y-4">
       {/* Static D / W / M / 3M Pill */}
-      <div className="flex gap-1 p-1 rounded-full fh-card text-[13px] font-bold">
+      <div className="flex gap-1 p-1 rounded-full fh-card text-[14px] font-bold">
         {(["D", "W", "M", "3M"] as const).map((r) => (
           <button
             key={r}
-            onClick={() => { setRange(r); setStepsOffset(0); setAzmOffset(0); }}
-            className="flex-1 py-2 rounded-full cursor-pointer border-0"
+            onClick={() => { setRange(r); resetAllOffsets(); }}
+            className="flex-1 py-2.5 rounded-full cursor-pointer border-0"
             style={{ background: range === r ? "var(--sky)" : "transparent", color: range === r ? "#041514" : "var(--muted)" }}
           >
             {r}
@@ -287,7 +209,141 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
         ))}
       </div>
 
-      {/* Expanded Readiness View — omni-clickable */}
+      {/* 1. STEPS CARD — Shifted to the VERY TOP */}
+      <section className="fh-card rounded-3xl p-4 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[12.5px] font-bold uppercase tracking-wider" style={{ color: "var(--teal)" }}>Steps</div>
+            <div className="text-[19px] font-bold tracking-tight leading-snug truncate">{stepsSeries.rangeLabel}</div>
+          </div>
+          <PeriodNav
+            offset={stepsOffset}
+            onPrev={() => setStepsOffset((o) => o + 1)}
+            onNext={() => setStepsOffset((o) => Math.max(0, o - 1))}
+            onReset={() => setStepsOffset(0)}
+          />
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex items-baseline gap-2.5 flex-wrap">
+            <span className="text-[40px] font-extrabold tabular leading-none tracking-tight">
+              {Math.round(range === "D" ? stepsSeries.selectedVal : stepsSeries.avgVal).toLocaleString()}
+            </span>
+            <span className="text-[15px] font-semibold text-[var(--muted)]">
+              {range === "D" ? "/ 12,000 steps" : "steps / day (avg)"}
+            </span>
+          </div>
+          <p className="text-[14px] text-[var(--muted)] leading-snug">
+            {stepsSeries.daysWithData > 0 ? (
+              <>
+                Hit 12k goal on <strong className="text-[var(--text)]">{stepsSeries.goalCount}</strong> of {stepsSeries.daysWithData} day{stepsSeries.daysWithData === 1 ? "" : "s"} ·{" "}
+                <strong className="text-[var(--text)]">{Math.round(stepsSeries.totalVal).toLocaleString()}</strong> total
+              </>
+            ) : (
+              "No synced data in this window — tap ↻ above to pull 30 days."
+            )}
+          </p>
+        </div>
+
+        <MetricBarChart
+          bars={stepsSeries.bars}
+          goal={STEP_GOAL}
+          yMax={stepsSeries.yMax}
+          accent="#0d9488"
+          accentPale="rgba(45,212,191,0.42)"
+          formatY={(v) => Math.round(v).toLocaleString()}
+          goalLabel="12,000"
+          heightClass="h-44"
+          onSelectBar={(b) => onToast(b.label)}
+        />
+      </section>
+
+      {/* 2. Separate Pills/Cards for Distance, Active Burn, Total Burn (each with ‹ ›, graphs on W/M/3M) */}
+      {(
+        [
+          {
+            key: "dist",
+            title: "Distance",
+            series: distSeries,
+            offset: distOffset,
+            setOffset: setDistOffset,
+            goal: DIST_GOAL,
+            unit: "km",
+            goalText: "8 km",
+            accent: "#0d9488",
+            accentPale: "rgba(45,212,191,0.40)",
+            fmt: (v: number) => v.toFixed(1)
+          },
+          {
+            key: "active",
+            title: "Active Burn",
+            series: activeSeries,
+            offset: activeOffset,
+            setOffset: setActiveOffset,
+            goal: ACTIVE_GOAL,
+            unit: "kcal",
+            goalText: "600",
+            accent: "#e05d2f",
+            accentPale: "rgba(251,146,60,0.42)",
+            fmt: (v: number) => Math.round(v).toLocaleString()
+          },
+          {
+            key: "total",
+            title: "Total Burn",
+            series: totalSeries,
+            offset: totalOffset,
+            setOffset: setTotalOffset,
+            goal: TOTAL_GOAL,
+            unit: "kcal",
+            goalText: "2,700",
+            accent: "#6366f1",
+            accentPale: "rgba(129,140,248,0.42)",
+            fmt: (v: number) => Math.round(v).toLocaleString()
+          }
+        ] as const
+      ).map((m) => (
+        <section key={m.key} className="fh-card rounded-3xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[13px] font-bold uppercase tracking-wider" style={{ color: m.accent }}>{m.title}</div>
+              <div className="text-[16px] font-semibold text-[var(--muted)] truncate">{m.series.rangeLabel}</div>
+            </div>
+            <PeriodNav
+              size="sm"
+              offset={m.offset}
+              onPrev={() => m.setOffset((o) => o + 1)}
+              onNext={() => m.setOffset((o) => Math.max(0, o - 1))}
+              onReset={() => m.setOffset(0)}
+            />
+          </div>
+
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <span className="text-[32px] font-extrabold tabular leading-none tracking-tight">
+              {m.fmt(range === "D" ? m.series.selectedVal : m.series.avgVal)}
+            </span>
+            <span className="text-[15px] font-semibold text-[var(--muted)]">
+              {range === "D" ? m.unit : `${m.unit} / day (avg)`}
+            </span>
+          </div>
+
+          {range !== "D" && (
+            <MetricBarChart
+              bars={m.series.bars}
+              goal={m.goal}
+              yMax={m.series.yMax}
+              accent={m.accent}
+              accentPale={m.accentPale}
+              formatY={m.fmt}
+              goalLabel={m.goalText}
+              heightClass="h-32"
+              compact
+              onSelectBar={(b) => onToast(b.label)}
+            />
+          )}
+        </section>
+      ))}
+
+      {/* 3. Readiness Card — moved BELOW Steps & Distance/Active/Total Burn */}
       <section
         onClick={() => setReadyOpen((v) => !v)}
         role="button"
@@ -297,8 +353,8 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
         style={{ background: "linear-gradient(135deg,rgba(99,102,241,0.08),rgba(16,185,129,0.07))", borderColor: "rgba(99,102,241,0.22)" }}
       >
         <div className="flex items-center gap-3.5">
-          <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
-            <svg viewBox="0 0 56 56" className="w-14 h-14 -rotate-90">
+          <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+            <svg viewBox="0 0 56 56" className="w-16 h-16 -rotate-90">
               <defs>
                 <linearGradient id="actReadyGrad" x1="0" y1="0" x2="1" y2="1">
                   <stop offset="0%" stopColor="#818cf8" />
@@ -310,198 +366,87 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
               <circle cx="28" cy="28" r="22" fill="none" stroke="url(#actReadyGrad)" strokeWidth="5.5" strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={circ * (1 - readyScore / 100)} />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
-              <span className="text-[17px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore}</span>
+              <span className="text-[19px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore}</span>
               <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)] mt-0.5">ready</span>
             </div>
           </div>
           <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-[16px] font-bold truncate" style={{ color: "var(--indigo)" }}>Readiness · Good to train</div>
-              <div className="text-[13px] text-[var(--muted)] truncate">Sleep, HRV &amp; RHR drivers</div>
+              <div className="text-[18px] font-bold truncate" style={{ color: "var(--indigo)" }}>Readiness · Good to train</div>
+              <div className="text-[14px] text-[var(--muted)] truncate">Sleep, HRV &amp; RHR drivers</div>
             </div>
-            <span className="text-[13px] font-bold px-2.5 py-1 rounded-full fh-soft text-[var(--muted)] shrink-0">{readyOpen ? "▴" : "▾"}</span>
+            <span className="text-[14px] font-bold px-3 py-1 rounded-full fh-soft text-[var(--muted)] shrink-0">{readyOpen ? "▴" : "▾"}</span>
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-2 text-center text-[13px] tabular" onClick={(e) => e.stopPropagation()}>
-          <div className="fh-soft rounded-xl py-2.5 px-1"><span className="text-[var(--muted)]">Sleep</span> <strong style={{ color: "var(--green)" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
-          <button onClick={() => onOpenVProfile("hrv")} className="fh-soft rounded-xl py-2.5 px-1 cursor-pointer border-0"><span className="text-[var(--muted)]">HRV</span> <strong style={{ color: "var(--teal)" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms}ms` : "—"}</strong></button>
-          <button onClick={() => onOpenVProfile("rhr")} className="fh-soft rounded-xl py-2.5 px-1 cursor-pointer border-0"><span className="text-[var(--muted)]">RHR</span> <strong style={{ color: "var(--cyan)" }}>{vitals?.rhr_bpm ?? "—"}</strong></button>
+        <div className="grid grid-cols-3 gap-2 text-center text-[14px] tabular" onClick={(e) => e.stopPropagation()}>
+          <div className="fh-soft rounded-xl py-2.5 px-1"><span className="text-[var(--muted)] text-[12.5px] block">Sleep</span><strong style={{ color: "var(--green)" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
+          <button onClick={() => onOpenVProfile("hrv")} className="fh-soft rounded-xl py-2.5 px-1 cursor-pointer border-0"><span className="text-[var(--muted)] text-[12.5px] block">HRV</span><strong style={{ color: "var(--teal)" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms}ms` : "—"}</strong></button>
+          <button onClick={() => onOpenVProfile("rhr")} className="fh-soft rounded-xl py-2.5 px-1 cursor-pointer border-0"><span className="text-[var(--muted)] text-[12.5px] block">RHR</span><strong style={{ color: "var(--cyan)" }}>{vitals?.rhr_bpm ?? "—"}</strong></button>
         </div>
         <div className={`acc-wrap ${readyOpen ? "open" : ""}`} onClick={(e) => e.stopPropagation()}>
           <div className="acc-inner">
-            <div className="pt-3 border-t space-y-2 text-[13px]" style={{ borderColor: "var(--border)" }}>
+            <div className="pt-3 border-t space-y-2 text-[14px]" style={{ borderColor: "var(--border)" }}>
               <div className="flex justify-between"><span className="text-[var(--muted)]">Sleep Efficiency (30%)</span><strong style={{ color: "var(--green)" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
               <div className="flex justify-between"><span className="text-[var(--muted)]">Overnight HRV (30%)</span><strong style={{ color: "var(--teal)" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms} ms` : "—"}</strong></div>
               <div className="flex justify-between"><span className="text-[var(--muted)]">Resting HR Stability (25%)</span><strong style={{ color: "var(--cyan)" }}>{vitals?.rhr_bpm != null ? `${vitals.rhr_bpm} bpm` : "—"}</strong></div>
-              <button onClick={() => onOpenVProfile("resp")} className="w-full mt-1 py-2.5 rounded-xl fh-soft text-[12.5px] font-semibold cursor-pointer border-0" style={{ color: "var(--rose)" }}>
-                Breathing stays in V Profile (excluded from score) ›
-              </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Google Health–style Steps Card with Date/Month Axis + Right Y-Axis + Averages */}
-      <section className="fh-card rounded-3xl p-4 space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-[17px] font-bold tracking-tight leading-tight min-w-0">
-            {stepsChart.rangeLabel}
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              onClick={() => setStepsOffset((d) => Math.min(Math.max(0, daily.length - 1), d + 1))}
-              className="w-8 h-8 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[18px] leading-none"
-              aria-label="Previous steps day"
-            >
-              ‹
-            </button>
-            <button
-              onClick={() => setStepsOffset((d) => Math.max(0, d - 1))}
-              disabled={stepsOffset === 0}
-              className="w-8 h-8 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[18px] leading-none disabled:opacity-30"
-              aria-label="Next steps day"
-            >
-              ›
-            </button>
-          </div>
-        </div>
-
-        {/* Hero Avg Numeral + Friendly Summary */}
-        <div className="space-y-1">
-          <div className="flex items-baseline gap-2 flex-wrap">
-            <span className="text-[34px] font-extrabold tabular leading-none tracking-tight">
-              {stepsChart.heroVal.toLocaleString()}
-            </span>
-            <span className="text-[14px] font-semibold text-[var(--text)]">
-              {stepsChart.heroUnit}
-            </span>
-          </div>
-          <p className="text-[13px] text-[var(--muted)] leading-snug">
-            Hit your 12k goal on <strong className="text-[var(--text)]">{stepsChart.goalDays}</strong> day{stepsChart.goalDays === 1 ? "" : "s"}, total <strong className="text-[var(--text)]">{stepsChart.totalSteps.toLocaleString()}</strong> steps
-          </p>
-        </div>
-
-        {/* Pill-Rounded Bars + Right-Aligned Y-Axis + Bottom Date/Month Labels */}
-        <div className="pt-1">
-          <div className="flex items-stretch gap-2 h-36">
-            <div className="relative flex-1 flex items-end gap-1 pb-0.5">
-              {/* Goal line */}
-              <div
-                className="absolute inset-x-0 border-t"
-                style={{ bottom: `${goalLinePct}%`, borderColor: "rgba(45,212,191,0.45)" }}
-              />
-              {stepsChart.bars.map((b) => {
-                const h = Math.max(8, Math.round((b.value / Math.max(1, stepsChart.yMax)) * 100));
-                const col = b.met ? "#0f766e" : "#2dd4bf";
-                return (
-                  <button
-                    key={b.key}
-                    onClick={() => onToast(b.label)}
-                    className="relative z-10 flex-1 h-full flex flex-col justify-end items-center cursor-pointer bg-transparent border-0 p-0"
-                    aria-label={b.label}
-                  >
-                    <div
-                      className="w-full max-w-[22px] rounded-full relative flex justify-center"
-                      style={{
-                        height: `${h}%`,
-                        background: col,
-                        boxShadow: "selected" in b && b.selected ? "0 0 0 2px var(--text)" : undefined
-                      }}
-                    >
-                      {range === "3M" && b.met && (
-                        <span className="mt-1"><GoalBadge /></span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            {/* Right-aligned Y-axis */}
-            <div className="w-12 relative text-[11px] text-[var(--muted)] tabular text-left shrink-0 leading-none">
-              <span className="absolute top-0">{Math.round(stepsChart.yMax).toLocaleString()}</span>
-              <span className="absolute font-bold" style={{ bottom: `${goalLinePct}%`, transform: "translateY(50%)", color: "var(--teal)" }}>12,000</span>
-              <span className="absolute bottom-0">0</span>
-            </div>
-          </div>
-          {/* Bottom horizontal date / month range labels */}
-          <div className="flex gap-1 pr-14 pt-1.5">
-            {stepsChart.bars.map((b) => (
-              <div key={b.key} className="flex-1 text-center text-[11px] font-medium text-[var(--muted)] tabular leading-none">
-                {b.subLabel || ""}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Google Health Daily Average Breakdown */}
-        {weeklyRows.length > 0 && (
-          <div className="pt-2 space-y-2 border-t" style={{ borderColor: "var(--border)" }}>
-            <div className="flex items-center justify-between text-[13.5px] font-semibold">
-              <span className="text-[var(--muted)]">Weekly breakdown</span>
-              <span>Daily average</span>
-            </div>
-            <div className="space-y-1.5">
-              {weeklyRows.map((w) => (
-                <div key={w.title} className="fh-soft rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
-                  <span className="text-[14px] font-medium">{w.title}</span>
-                  <div className="flex items-center gap-2 tabular">
-                    {w.met && <GoalBadge />}
-                    <strong className="text-[18px] font-bold">{w.avg.toLocaleString()}</strong>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-3 gap-2 pt-2.5 border-t text-center tabular" style={{ borderColor: "var(--border)" }}>
-          <div><div className="text-[11.5px] text-[var(--muted)]">Distance</div><strong className="text-[14px]" style={{ color: "var(--teal)" }}>{stepsCur.distance_km} km</strong></div>
-          <div><div className="text-[11.5px] text-[var(--muted)]">Active Burn</div><strong className="text-[14px]" style={{ color: "var(--coral)" }}>{stepsCur.active_burn_kcal} kcal</strong></div>
-          <div><div className="text-[11.5px] text-[var(--muted)]">Total Burn</div><strong className="text-[14px]" style={{ color: "var(--indigo)" }}>{stepsCur.total_calories_kcal.toLocaleString()}</strong></div>
-        </div>
-      </section>
-
-      {/* Active Zone Minutes — independent ‹ › arrows (30 days!), universal BLUE fill */}
+      {/* 4. Zone Minutes — universal BLUE, independent ‹ ›, graph on W/M/3M */}
       <section className="fh-card rounded-3xl p-4 space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--muted)] tabular mb-1">
-              <span>Zone Minutes</span>
-              <button onClick={() => setAzmOffset((d) => Math.min(Math.max(0, daily.length - 1), d + 1))} className="w-6 h-6 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[15px] leading-none" aria-label="Previous zone day">‹</button>
-              <span className="text-[12px]">{range === "D" ? fmtShortDate(azmCur.date) : `${range} avg`}</span>
-              <button onClick={() => setAzmOffset((d) => Math.max(0, d - 1))} disabled={azmOffset === 0} className="w-6 h-6 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[15px] leading-none disabled:opacity-30" aria-label="Next zone day">›</button>
-            </div>
-            <div className="text-[28px] font-extrabold tabular leading-tight" style={{ color: "var(--sky)" }}>
-              {azmVal} <span className="text-[14px] font-medium text-[var(--muted)]">/ {AZM_GOAL} min</span>
-            </div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[13px] font-bold uppercase tracking-wider" style={{ color: "var(--sky)" }}>Zone Minutes</div>
+            <div className="text-[16px] font-semibold text-[var(--muted)] truncate">{azmSeries.rangeLabel}</div>
           </div>
-          <span className="px-3 py-1 rounded-full text-[13px] font-bold tabular shrink-0" style={{ background: "rgba(56,189,248,0.14)", color: "var(--sky)" }}>
-            {azmPct}%
+          <PeriodNav
+            size="sm"
+            offset={azmOffset}
+            onPrev={() => setAzmOffset((o) => o + 1)}
+            onNext={() => setAzmOffset((o) => Math.max(0, o - 1))}
+            onReset={() => setAzmOffset(0)}
+          />
+        </div>
+
+        <div className="flex items-baseline gap-2 flex-wrap">
+          <span className="text-[32px] font-extrabold tabular leading-none" style={{ color: "var(--sky)" }}>
+            {Math.round(range === "D" ? azmSeries.selectedVal : azmSeries.avgVal)}
+          </span>
+          <span className="text-[15px] font-semibold text-[var(--muted)]">
+            {range === "D" ? `/ ${AZM_GOAL} min` : "min / day (avg)"}
           </span>
         </div>
 
-        <div className="h-3 rounded-full fh-soft overflow-hidden">
-          <div className="h-full rounded-full" style={{ width: `${azmPct}%`, background: "linear-gradient(90deg,#38bdf8,#0284c7)" }} />
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 text-center text-[13px] tabular">
-          <div className="fh-soft rounded-xl py-2.5 px-1">
-            <div className="text-[11.5px] text-[var(--muted)]">Fat Burn</div>
-            <strong style={{ color: "var(--sky)" }}>{azmMod}m</strong>
+        {range === "D" ? (
+          <div className="h-3 rounded-full fh-soft overflow-hidden">
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${Math.min(100, Math.round((azmSeries.selectedVal / AZM_GOAL) * 100))}%`,
+                background: "linear-gradient(90deg,#38bdf8,#0284c7)"
+              }}
+            />
           </div>
-          <div className="fh-soft rounded-xl py-2.5 px-1">
-            <div className="text-[11.5px] text-[var(--muted)]">Cardio / Peak</div>
-            <strong style={{ color: "var(--cyan)" }}>{azmVig}m</strong>
-          </div>
-          <div className="fh-soft rounded-xl py-2.5 px-1">
-            <div className="text-[11.5px] text-[var(--muted)]">Remaining</div>
-            <strong>{Math.max(0, AZM_GOAL - azmVal)}m</strong>
-          </div>
-        </div>
+        ) : (
+          <MetricBarChart
+            bars={azmSeries.bars}
+            goal={AZM_GOAL}
+            yMax={azmSeries.yMax}
+            accent="#0284c7"
+            accentPale="rgba(56,189,248,0.42)"
+            formatY={(v) => String(Math.round(v))}
+            goalLabel="45m"
+            heightClass="h-32"
+            compact
+            onSelectBar={(b) => onToast(b.label)}
+          />
+        )}
       </section>
 
-      {/* Workouts vs Shadow Lab */}
-      <div className="flex gap-2 text-[14px] font-bold">
+      {/* 5. Compact Modern Workouts / Shadow Lab (clean vector icons, no emoji bloat) */}
+      <div className="flex gap-2 text-[14.5px] font-bold">
         <button
           onClick={() => setMode("official")}
           className="flex-1 py-2.5 rounded-full border cursor-pointer"
@@ -522,52 +467,56 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
             borderColor: "var(--border)"
           }}
         >
-          Shadow Lab ({detected.length})
+          Shadow ({detected.length})
         </button>
       </div>
 
-      <section className="fh-card rounded-3xl p-4 space-y-3">
+      <section className="fh-card rounded-3xl p-4 space-y-2.5">
         {mode === "official" ? (
           workouts.length === 0 ? (
-            <div className="text-[14px] text-[var(--muted)] text-center py-4">No workouts synced in this window.</div>
+            <div className="text-[14.5px] text-[var(--muted)] text-center py-4">No workouts synced yet.</div>
           ) : (
             <>
-              <div className="grid grid-cols-3 gap-2 text-center fh-soft rounded-2xl p-3 text-[13.5px] tabular">
-                <div><div className="text-[11.5px] text-[var(--muted)]">Sessions</div><strong>{workouts.length}</strong></div>
-                <div><div className="text-[11.5px] text-[var(--muted)]">Total Time</div><strong style={{ color: "var(--teal)" }}>{totalWoMin}m</strong></div>
-                <div><div className="text-[11.5px] text-[var(--muted)]">Total Burn</div><strong style={{ color: "var(--coral)" }}>{totalWoKcal.toLocaleString()} kcal</strong></div>
-              </div>
-              <div className="space-y-2.5">
-                {workouts.map((w) => (
-                  <div key={w.id} className="fh-soft rounded-2xl p-3.5 flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-2xl flex items-center justify-center text-xl shrink-0" style={{ background: "var(--surface)" }}>
-                      {workoutEmoji(w.name)}
+              <div className="divide-y" style={{ borderColor: "var(--border)" }}>
+                {visibleWorkouts.map((w) => (
+                  <div key={w.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-3.5">
+                    <div
+                      className="w-11 h-11 rounded-full flex items-center justify-center shrink-0"
+                      style={{ background: "var(--teal-soft)", color: "var(--teal)" }}
+                    >
+                      <WorkoutIcon name={w.name} />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-[15px] font-bold truncate">{w.name}</div>
-                      <div className="flex items-center gap-2 text-[12.5px] text-[var(--muted)] tabular mt-0.5 flex-wrap">
-                        <span>{fmtShortDate(w.date)}</span>
-                        <span>· {w.duration_min} min</span>
-                        {w.avg_hr ? <span>· {w.avg_hr} bpm</span> : null}
+                      <div className="text-[16px] font-bold truncate">{w.name}</div>
+                      <div className="text-[13.5px] text-[var(--muted)] tabular">
+                        {fmtShortDate(w.date)} · {w.duration_min} min{w.avg_hr ? ` · ${w.avg_hr} bpm` : ""}
                       </div>
                     </div>
                     <div className="text-right shrink-0 tabular">
-                      <div className="text-[16px] font-extrabold" style={{ color: "var(--coral)" }}>{w.active_kcal}</div>
-                      <div className="text-[11.5px] text-[var(--muted)]">kcal</div>
+                      <div className="text-[16px] font-extrabold" style={{ color: "var(--coral)" }}>{w.active_kcal} kcal</div>
                     </div>
                   </div>
                 ))}
               </div>
+              {workouts.length > 3 && (
+                <button
+                  onClick={() => setShowAllWorkouts((v) => !v)}
+                  className="w-full py-2.5 rounded-2xl fh-soft text-[14px] font-semibold cursor-pointer border-0"
+                  style={{ color: "var(--teal)" }}
+                >
+                  {showAllWorkouts ? "Show less" : `Show all ${workouts.length} workouts`}
+                </button>
+              )}
             </>
           )
         ) : detected.length === 0 ? (
-          <div className="text-[14px] text-[var(--muted)] text-center py-4">No Shadow Mode candidates detected yet.</div>
+          <div className="text-[14.5px] text-[var(--muted)] text-center py-4">No Shadow Mode candidates detected yet.</div>
         ) : (
           <div className="space-y-2.5">
             {detected.map((d) => (
               <div key={d.id} className="fh-soft rounded-2xl p-3.5 space-y-1">
-                <div className="flex justify-between text-[14px]"><strong style={{ color: "var(--violet)" }}>{d.rule_label}</strong><span className="tabular font-semibold">{d.duration_min}m</span></div>
-                <div className="text-[12.5px] text-[var(--muted)]">{fmtShortDate(d.date)} · {d.reason || "Shadow rule match"}</div>
+                <div className="flex justify-between text-[15px]"><strong style={{ color: "var(--violet)" }}>{d.rule_label}</strong><span className="tabular font-semibold">{d.duration_min}m</span></div>
+                <div className="text-[13.5px] text-[var(--muted)]">{fmtShortDate(d.date)} · {d.reason || "Shadow rule match"}</div>
               </div>
             ))}
           </div>

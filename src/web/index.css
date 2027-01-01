@@ -77,6 +77,8 @@ html.dark {
 html, body {
   margin: 0;
   padding: 0;
+  font-size: 16px;
+  line-height: 1.4;
   background: var(--page-bg);
   color: var(--text);
   font-family: "Google Sans", "Google Sans Text", Roboto, system-ui, -apple-system, sans-serif;

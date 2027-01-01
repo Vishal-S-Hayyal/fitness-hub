@@ -184,7 +184,9 @@ app.get("/api/vitals", async (c) => {
 app.post("/api/sync/run", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { triggerType?: "open" | "manual" | "backfill"; lookbackDays?: number };
   const trigger = body.triggerType || "manual";
-  const lookback = trigger === "backfill" ? Math.min(30, Number(body.lookbackDays || 14)) : Math.min(14, Number(body.lookbackDays || 7));
+  const lookback = trigger === "backfill"
+    ? Math.min(90, Math.max(7, Number(body.lookbackDays || 45)))
+    : Math.min(30, Math.max(7, Number(body.lookbackDays || 21)));
   const summary = await runIncrementalSync(c.env, trigger, lookback);
   return c.json(summary, summary.status === "error" ? 502 : 200);
 });

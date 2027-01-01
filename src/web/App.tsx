@@ -169,7 +169,7 @@ export default function App() {
     try {
       const res = await apiFetch<{ status: string; rowsUpserted: number; errors: string[] }>("/api/sync/run", {
         method: "POST",
-        body: JSON.stringify({ triggerType, lookbackDays: 7 })
+        body: JSON.stringify({ triggerType, lookbackDays: 30 })
       });
       setRefreshTick((t) => t + 1);
       if (triggerType === "manual") {
@@ -288,28 +288,28 @@ export default function App() {
       {/* Locked Top Toolbar */}
       <header className="px-4 pt-4 pb-2 flex items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-[12px] font-medium text-[var(--muted)] leading-none mb-1 truncate">
+          <div className="text-[13px] font-medium text-[var(--muted)] leading-none mb-1.5 truncate">
             {nowISTHeader()} IST
           </div>
-          <h1 className="text-[22px] font-bold tracking-tight leading-none">{ROUTE_TITLES[route]}</h1>
+          <h1 className="text-[28px] font-bold tracking-tight leading-none">{ROUTE_TITLES[route]}</h1>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => triggerSync("manual")}
             disabled={syncing}
-            className="w-8 h-8 rounded-full fh-card inline-flex items-center justify-center cursor-pointer disabled:opacity-60"
+            className="w-9 h-9 rounded-full fh-card inline-flex items-center justify-center cursor-pointer disabled:opacity-60"
             title="Sync Google Health"
             aria-label="Sync"
           >
-            <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin text-[var(--teal)]" : "text-[var(--muted)]"}`} />
+            <RefreshCw className={`w-[18px] h-[18px] ${syncing ? "animate-spin text-[var(--teal)]" : "text-[var(--muted)]"}`} />
           </button>
           <button
             onClick={() => setDark((v) => !v)}
-            className="w-8 h-8 rounded-full fh-card inline-flex items-center justify-center cursor-pointer text-[var(--muted)]"
+            className="w-9 h-9 rounded-full fh-card inline-flex items-center justify-center cursor-pointer text-[var(--muted)]"
             title="Toggle Dark/Light"
             aria-label="Theme"
           >
-            {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {dark ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
           </button>
           <button
             onClick={() => {
@@ -319,7 +319,7 @@ export default function App() {
                 return next;
               });
             }}
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center leading-none shrink-0 cursor-pointer border"
+            className="w-9 h-9 rounded-full inline-flex items-center justify-center leading-none shrink-0 cursor-pointer border"
             style={{
               background: hometown ? "var(--teal-soft)" : "var(--surface)",
               borderColor: hometown ? "var(--teal)" : "var(--border)",
@@ -329,21 +329,21 @@ export default function App() {
             aria-label="Hometown Recovery Mode"
             aria-pressed={hometown}
           >
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
               <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
             </svg>
           </button>
           <button
             onClick={toggleVProfile}
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-xs font-bold leading-none shrink-0 cursor-pointer border-0 relative"
+            className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[14px] font-bold leading-none shrink-0 cursor-pointer border-0 relative"
             style={{ background: "var(--teal)", color: dark ? "#041514" : "#ffffff" }}
             title="Profile & Vitals"
           >
             V
             {outOfRangeCount > 0 && (
               <span
-                className="w-2 h-2 rounded-full absolute -top-0.5 -right-0.5 border"
+                className="w-2.5 h-2.5 rounded-full absolute -top-0.5 -right-0.5 border-2"
                 style={{ background: "var(--rose)", borderColor: "var(--bg)" }}
               />
             )}
