@@ -415,6 +415,55 @@ app.post("/api/log/meal/restore", async (c) => {
   return c.json({ restored: true, id: s.id, mealName: s.meal_name });
 });
 
+app.post("/api/log/meal/update", async (c) => {
+  const schema = z.object({
+    id: z.string().min(1),
+    mealType: z.enum(["BREAKFAST", "LUNCH", "DINNER", "SNACK"]).optional(),
+    mealName: z.string().min(1).max(160).optional(),
+    caloriesKcal: z.number().nonnegative().max(10000).optional(),
+    proteinGrams: z.number().nonnegative().max(500).optional(),
+    carbsGrams: z.number().nonnegative().max(1000).optional(),
+    fatGrams: z.number().nonnegative().max(500).optional(),
+    fiberGrams: z.number().nonnegative().max(200).optional()
+  });
+  const parsed = schema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+  const d = parsed.data;
+  const row = await c.env.DB.prepare(
+    "SELECT id, date, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g FROM nutrition_logs WHERE id = ?"
+  ).bind(d.id).first<{
+    id: string; date: string; meal_type: string; meal_name: string;
+    calories_kcal: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number;
+  }>();
+  if (!row) return c.json({ error: "Meal not found" }, 404);
+
+  await c.env.DB.prepare(
+    `UPDATE nutrition_logs
+     SET meal_type = ?, meal_name = ?, calories_kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, updated_at = ?
+     WHERE id = ?`
+  ).bind(
+    d.mealType ?? row.meal_type,
+    d.mealName ?? row.meal_name,
+    d.caloriesKcal != null ? Math.round(d.caloriesKcal) : row.calories_kcal,
+    d.proteinGrams ?? row.protein_g,
+    d.carbsGrams ?? row.carbs_g,
+    d.fatGrams ?? row.fat_g,
+    d.fiberGrams ?? row.fiber_g,
+    new Date().toISOString(),
+    d.id
+  ).run();
+
+  await recomputeCustomScores(c.env, [row.date]);
+  return c.json({
+    updated: true,
+    id: d.id,
+    date: row.date,
+    mealType: d.mealType ?? row.meal_type,
+    mealName: d.mealName ?? row.meal_name
+  });
+});
+
 const workoutSchema = z.object({
   name: z.string().min(1).max(120),
   exerciseType: z.string().default("STRENGTH_TRAINING"),
