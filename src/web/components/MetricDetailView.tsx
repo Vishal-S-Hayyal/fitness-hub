@@ -49,6 +49,8 @@ interface MetricMeta {
   defaultGoal: number;
   accent: string;
   accentPale: string;
+  missColor: string;
+  missPale: string;
   goalMode: "target" | "cap" | "info";
   chartStyle: "bar" | "line_goal" | "line_range" | "readiness_bands";
   Icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
@@ -61,8 +63,10 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     unit: "steps",
     goalLabel: "daily goal",
     defaultGoal: 12000,
-    accent: "#38bdf8",
-    accentPale: "rgba(56,189,248,0.28)",
+    accent: "#2dd4bf",
+    accentPale: "rgba(45,212,191,0.32)",
+    missColor: "#64a3a8",
+    missPale: "rgba(100,163,168,0.30)",
     goalMode: "target",
     chartStyle: "bar",
     Icon: Footprints,
@@ -74,7 +78,9 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     goalLabel: "daily target",
     defaultGoal: 8,
     accent: "#60a5fa",
-    accentPale: "rgba(96,165,250,0.28)",
+    accentPale: "rgba(96,165,250,0.30)",
+    missColor: "#7c8cb8",
+    missPale: "rgba(124,140,184,0.30)",
     goalMode: "target",
     chartStyle: "bar",
     Icon: Route,
@@ -86,7 +92,9 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     goalLabel: "daily goal",
     defaultGoal: 500,
     accent: "#fb923c",
-    accentPale: "rgba(251,146,60,0.28)",
+    accentPale: "rgba(251,146,60,0.30)",
+    missColor: "#c28e6b",
+    missPale: "rgba(194,142,107,0.30)",
     goalMode: "target",
     chartStyle: "bar",
     Icon: Flame,
@@ -97,8 +105,10 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     unit: "cal",
     goalLabel: "daily goal",
     defaultGoal: 2900,
-    accent: "#2dd4bf",
-    accentPale: "rgba(45,212,191,0.28)",
+    accent: "#f472b6",
+    accentPale: "rgba(244,114,182,0.28)",
+    missColor: "#a87690",
+    missPale: "rgba(168,118,144,0.28)",
     goalMode: "target",
     chartStyle: "bar",
     Icon: Flame,
@@ -110,7 +120,9 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     goalLabel: "daily goal",
     defaultGoal: 35,
     accent: "#3b82f6",
-    accentPale: "rgba(59,130,246,0.28)",
+    accentPale: "rgba(59,130,246,0.30)",
+    missColor: "#6e8bb5",
+    missPale: "rgba(110,139,181,0.30)",
     goalMode: "target",
     chartStyle: "bar",
     Icon: Zap,
@@ -121,8 +133,10 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     unit: "",
     goalLabel: "sleep goal",
     defaultGoal: 450,
-    accent: "#4ade80",
-    accentPale: "rgba(74,222,128,0.22)",
+    accent: "#a78bfa",
+    accentPale: "rgba(167,139,250,0.26)",
+    missColor: "#7c6fa0",
+    missPale: "rgba(124,111,160,0.28)",
     goalMode: "target",
     chartStyle: "line_goal",
     Icon: MoonStar,
@@ -134,7 +148,9 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     goalLabel: "daily cap",
     defaultGoal: 2100,
     accent: "#f59e0b",
-    accentPale: "rgba(245,158,11,0.28)",
+    accentPale: "rgba(245,158,11,0.30)",
+    missColor: "#b8965c",
+    missPale: "rgba(184,150,92,0.28)",
     goalMode: "cap",
     chartStyle: "bar",
     Icon: Utensils,
@@ -145,8 +161,10 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     unit: "g",
     goalLabel: "daily goal",
     defaultGoal: 120,
-    accent: "#2dd4bf",
-    accentPale: "rgba(45,212,191,0.28)",
+    accent: "#34d399",
+    accentPale: "rgba(52,211,153,0.28)",
+    missColor: "#5e9c88",
+    missPale: "rgba(94,156,136,0.28)",
     goalMode: "target",
     chartStyle: "bar",
     Icon: Utensils,
@@ -158,7 +176,9 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     goalLabel: "daily goal",
     defaultGoal: 3250,
     accent: "#38bdf8",
-    accentPale: "rgba(56,189,248,0.28)",
+    accentPale: "rgba(56,189,248,0.30)",
+    missColor: "#6593a8",
+    missPale: "rgba(101,147,168,0.30)",
     goalMode: "target",
     chartStyle: "bar",
     Icon: Droplets,
@@ -169,8 +189,10 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     unit: "bpm",
     goalLabel: "zone",
     defaultGoal: 0,
-    accent: "#38bdf8",
-    accentPale: "rgba(56,189,248,0.28)",
+    accent: "#fb7185",
+    accentPale: "rgba(251,113,133,0.28)",
+    missColor: "#a86c79",
+    missPale: "rgba(168,108,121,0.28)",
     goalMode: "info",
     chartStyle: "line_range",
     Icon: HeartPulse,
@@ -182,7 +204,9 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     goalLabel: "personal range",
     defaultGoal: 0,
     accent: "#4ade80",
-    accentPale: "rgba(74,222,128,0.20)",
+    accentPale: "rgba(74,222,128,0.24)",
+    missColor: "#6d9e7f",
+    missPale: "rgba(109,158,127,0.26)",
     goalMode: "info",
     chartStyle: "line_range",
     Icon: HeartPulse,
@@ -193,8 +217,10 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     unit: "bpm",
     goalLabel: "personal range",
     defaultGoal: 0,
-    accent: "#4ade80",
-    accentPale: "rgba(74,222,128,0.20)",
+    accent: "#818cf8",
+    accentPale: "rgba(129,140,248,0.26)",
+    missColor: "#757da8",
+    missPale: "rgba(117,125,168,0.26)",
     goalMode: "info",
     chartStyle: "line_range",
     Icon: Activity,
@@ -205,8 +231,10 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     unit: "",
     goalLabel: "recovery",
     defaultGoal: 65,
-    accent: "#a78bfa",
-    accentPale: "rgba(167,139,250,0.24)",
+    accent: "#c084fc",
+    accentPale: "rgba(192,132,252,0.26)",
+    missColor: "#8f71a8",
+    missPale: "rgba(143,113,168,0.28)",
     goalMode: "info",
     chartStyle: "readiness_bands",
     Icon: Activity,
@@ -257,6 +285,8 @@ function RangeLineChart({
   bandLow,
   bandHigh,
   legendKind,
+  accent,
+  missColor,
   formatY,
   onSelectBar
 }: {
@@ -264,6 +294,8 @@ function RangeLineChart({
   bandLow: number;
   bandHigh: number;
   legendKind: "goal" | "range";
+  accent: string;
+  missColor: string;
   formatY: (v: number) => string;
   onSelectBar?: (b: ChartBar) => void;
 }) {
@@ -314,7 +346,8 @@ function RangeLineChart({
             width={plotW}
             height={Math.max(4, Math.abs(bandY2 - bandY1))}
             rx={6}
-            fill="rgba(74,222,128,0.16)"
+            fill={accent}
+            fillOpacity={0.14}
           />
         )}
 
@@ -332,13 +365,13 @@ function RangeLineChart({
           </text>
         ))}
 
-        {/* Connecting green line */}
+        {/* Connecting theme line */}
         {segments.map((d, i) => (
-          <path key={i} d={d} fill="none" stroke="#4ade80" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path key={i} d={d} fill="none" stroke={accent} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
         ))}
 
-        {/* Dots (green if met / in range, amber if missed / outside) */}
-        {pts.map((p, i) => {
+        {/* Dots (metric accent if met / in range, faded metric missColor if missed / outside) */}
+        {pts.map((p) => {
           if (p.y == null) return null;
           const inOk = legendKind === "goal" ? p.b.metGoal : p.b.value >= bandLow && p.b.value <= bandHigh;
           return (
@@ -347,7 +380,7 @@ function RangeLineChart({
               cx={p.x}
               cy={p.y}
               r={p.b.isSelected ? 5 : 3.6}
-              fill={inOk ? "#4ade80" : "#fbbf24"}
+              fill={inOk ? accent : missColor}
               stroke="#0f172a"
               strokeWidth="1.4"
               className={onSelectBar ? "cursor-pointer" : ""}
@@ -380,16 +413,16 @@ function RangeLineChart({
       {/* Legend */}
       <div className="flex items-center justify-center gap-4 text-[11.5px] text-[var(--muted)]">
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-3 h-2.5 rounded-sm" style={{ background: "rgba(74,222,128,0.28)", border: "1px solid rgba(74,222,128,0.6)" }} />
+          <span className="w-3 h-2.5 rounded-sm" style={{ background: `${accent}2e`, border: `1px solid ${accent}88` }} />
           {legendKind === "goal" ? "Sleep goal" : "Personal range"}
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#4ade80" }} />
+          <span className="w-2.5 h-2.5 rounded-full" style={{ background: accent }} />
           {legendKind === "goal" ? "Goal met" : "In range"}
         </span>
         {legendKind === "goal" && (
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#fbbf24" }} />
+            <span className="w-2.5 h-2.5 rounded-full" style={{ background: missColor }} />
             Goal missed
           </span>
         )}
@@ -547,6 +580,7 @@ function CapsuleBarChart({
   goal,
   yMax,
   accent,
+  missColor,
   formatY,
   goalLabel,
   onSelectBar,
@@ -557,6 +591,7 @@ function CapsuleBarChart({
   goal: number;
   yMax: number;
   accent: string;
+  missColor: string;
   formatY: (v: number) => string;
   goalLabel?: string;
   onSelectBar?: (b: ChartBar) => void;
@@ -613,15 +648,15 @@ function CapsuleBarChart({
               <span
                 className="px-2 py-0.5 rounded-full text-[10.5px] font-bold"
                 style={{
-                  background: activeDeltaPct >= 0 ? "rgba(74,222,128,0.16)" : "rgba(251,191,36,0.16)",
-                  color: activeDeltaPct >= 0 ? "#4ade80" : "#fbbf24"
+                  background: activeDeltaPct >= 0 ? `${accent}26` : `${missColor}24`,
+                  color: activeDeltaPct >= 0 ? accent : missColor
                 }}
               >
                 {activeDeltaPct >= 0 ? "+" : ""}{activeDeltaPct}% vs avg
               </span>
             )}
             {activeBar.metGoal && (
-              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold" style={{ background: "rgba(74,222,128,0.18)", color: "#4ade80" }}>
+              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold" style={{ background: `${accent}26`, color: accent }}>
                 Goal ✓
               </span>
             )}
@@ -638,7 +673,7 @@ function CapsuleBarChart({
                 className="absolute left-0 right-0 top-0 pointer-events-none rounded-xl"
                 style={{
                   bottom: `${goalPct}%`,
-                  background: `linear-gradient(180deg, ${accent}16 0%, transparent 100%)`
+                  background: `linear-gradient(180deg, ${accent}18 0%, transparent 100%)`
                 }}
               />
             )}
@@ -702,10 +737,12 @@ function CapsuleBarChart({
                       background: !hasData
                         ? "var(--surface-2)"
                         : b.metGoal
-                        ? `linear-gradient(180deg, ${accent}, ${accent}bb)`
-                        : `linear-gradient(180deg, ${accent}77, ${accent}33)`,
-                      boxShadow: isSel && hasData ? `0 0 0 2px ${accent}88, 0 4px 12px ${accent}33` : undefined,
-                      opacity: hasData ? (isSel ? 1 : 0.9) : 0.45
+                        ? `linear-gradient(180deg, ${accent}, ${accent}aa)`
+                        : `linear-gradient(180deg, ${missColor}cc, ${missColor}44)`,
+                      boxShadow: isSel && hasData
+                        ? `0 0 0 2px ${(b.metGoal ? accent : missColor)}99, 0 4px 12px ${(b.metGoal ? accent : missColor)}33`
+                        : undefined,
+                      opacity: hasData ? (isSel ? 1 : 0.92) : 0.45
                     }}
                   />
                 </button>
@@ -735,7 +772,7 @@ function CapsuleBarChart({
         </div>
       </div>
 
-      {/* Inline legend matching Google Health */}
+      {/* Inline legend matching Google Health with per-metric 2-tone theme */}
       <div className="flex items-center justify-center gap-4 text-[11px] text-[var(--muted)] pt-0.5">
         {goal > 0 && (
           <span className="inline-flex items-center gap-1.5">
@@ -744,11 +781,11 @@ function CapsuleBarChart({
           </span>
         )}
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full" style={{ background: accent }} />
+          <span className="w-2.5 h-2.5 rounded-full" style={{ background: `linear-gradient(180deg, ${accent}, ${accent}aa)` }} />
           Goal met
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full" style={{ background: `${accent}55` }} />
+          <span className="w-2.5 h-2.5 rounded-full" style={{ background: `linear-gradient(180deg, ${missColor}cc, ${missColor}55)` }} />
           Under goal
         </span>
       </div>
@@ -1357,12 +1394,17 @@ export default function MetricDetailView({
             <HourlyHydrationChart logs={hydLogs} accent={meta.accent} />
           </section>
         ) : meta.chartStyle === "line_goal" && range !== "D" ? (
-          <section className="fh-card rounded-3xl p-4">
+          <section
+            className="fh-card rounded-3xl p-4"
+            style={{ background: `linear-gradient(180deg, ${meta.accent}0f 0%, var(--surface) 58%)` }}
+          >
             <RangeLineChart
               bars={series.bars}
               bandLow={goal * 0.9}
               bandHigh={Math.max(goal * 1.25, series.yMax * 0.9)}
               legendKind="goal"
+              accent={meta.accent}
+              missColor={meta.missColor}
               formatY={(v) => `${Math.round(v / 60)} h`}
               onSelectBar={(b) => {
                 if (range === "W" || range === "M") {
@@ -1373,12 +1415,17 @@ export default function MetricDetailView({
             />
           </section>
         ) : meta.chartStyle === "line_range" && range !== "D" ? (
-          <section className="fh-card rounded-3xl p-4">
+          <section
+            className="fh-card rounded-3xl p-4"
+            style={{ background: `linear-gradient(180deg, ${meta.accent}0f 0%, var(--surface) 58%)` }}
+          >
             <RangeLineChart
               bars={series.bars}
               bandLow={personalRange.low}
               bandHigh={personalRange.high}
               legendKind="range"
+              accent={meta.accent}
+              missColor={meta.missColor}
               formatY={(v) => meta.fmt(v)}
               onSelectBar={(b) => {
                 if (range === "W" || range === "M") {
@@ -1391,13 +1438,14 @@ export default function MetricDetailView({
         ) : (
           <section
             className="fh-card rounded-3xl p-4 space-y-2"
-            style={{ background: `linear-gradient(180deg, ${meta.accent}0f 0%, var(--surface) 58%)` }}
+            style={{ background: `linear-gradient(180deg, ${meta.accent}12 0%, var(--surface) 58%)` }}
           >
             <CapsuleBarChart
               bars={series.bars}
               goal={goal}
               yMax={series.yMax}
               accent={meta.accent}
+              missColor={meta.missColor}
               formatY={(v) => meta.fmt(v)}
               goalLabel={goal > 0 ? meta.fmt(goal) : undefined}
               onSwipePrev={() => setOffset((o) => o + 1)}
@@ -1483,7 +1531,7 @@ export default function MetricDetailView({
                         <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
                           {hitRate !== null ? "Hit rate" : "Days"}
                         </div>
-                        <div className="text-[16px] font-extrabold tabular mt-0.5" style={{ color: hitRate !== null && hitRate >= 60 ? "#4ade80" : "var(--text)" }}>
+                        <div className="text-[16px] font-extrabold tabular mt-0.5" style={{ color: hitRate !== null && hitRate >= 60 ? meta.accent : meta.missColor }}>
                           {hitRate !== null ? `${hitRate}%` : vals.length}
                         </div>
                       </div>
@@ -1497,8 +1545,8 @@ export default function MetricDetailView({
                           const dotBg = sd.val <= 0
                             ? "var(--surface-2)"
                             : sd.met
-                            ? "#4ade80"
-                            : meta.accent;
+                            ? meta.accent
+                            : meta.missColor;
                           return (
                             <button
                               key={sd.d}
@@ -1514,8 +1562,8 @@ export default function MetricDetailView({
                                 className="w-3.5 h-3.5 rounded-full transition-transform"
                                 style={{
                                   background: dotBg,
-                                  opacity: sd.val <= 0 ? 0.45 : 1,
-                                  boxShadow: sd.met ? "0 0 8px rgba(74,222,128,0.45)" : undefined
+                                  opacity: sd.val <= 0 ? 0.4 : sd.met ? 1 : 0.7,
+                                  boxShadow: sd.met ? `0 0 8px ${meta.accent}66` : undefined
                                 }}
                               />
                               <span className="text-[10px] font-medium text-[var(--muted)] leading-none">{sd.dayLetter}</span>
@@ -1547,8 +1595,8 @@ export default function MetricDetailView({
                             <div
                               className="w-10 h-10 rounded-2xl flex flex-col items-center justify-center shrink-0 tabular"
                               style={{
-                                background: met ? "rgba(74,222,128,0.14)" : "var(--surface-2)",
-                                color: met ? "#4ade80" : "var(--muted)"
+                                background: met ? `${meta.accent}24` : `${meta.missColor}1c`,
+                                color: met ? meta.accent : meta.missColor
                               }}
                             >
                               <span className="text-[9.5px] font-bold uppercase leading-none">{fmtWeekday(d)}</span>
@@ -1562,12 +1610,12 @@ export default function MetricDetailView({
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className="text-[13.5px] font-bold text-[var(--text)]">{fmtDayLabel(d)}</span>
                                 {isBest && (
-                                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: `${meta.accent}22`, color: meta.accent }}>
+                                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: `${meta.accent}24`, color: meta.accent }}>
                                     Peak
                                   </span>
                                 )}
                                 {met && (
-                                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: "rgba(74,222,128,0.16)", color: "#4ade80" }}>
+                                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: `${meta.accent}26`, color: meta.accent }}>
                                     Goal ✓
                                   </span>
                                 )}
@@ -1575,8 +1623,8 @@ export default function MetricDetailView({
                                   <span
                                     className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full tabular"
                                     style={{
-                                      background: deltaPct >= 0 ? "rgba(74,222,128,0.12)" : "rgba(251,191,36,0.12)",
-                                      color: deltaPct >= 0 ? "#4ade80" : "#fbbf24"
+                                      background: deltaPct >= 0 ? `${meta.accent}1f` : `${meta.missColor}1f`,
+                                      color: deltaPct >= 0 ? meta.accent : meta.missColor
                                     }}
                                   >
                                     {deltaPct >= 0 ? "+" : ""}{deltaPct}%
@@ -1589,8 +1637,8 @@ export default function MetricDetailView({
                                   style={{
                                     width: `${rowPct}%`,
                                     background: met
-                                      ? "linear-gradient(90deg, #22c55e, #4ade80)"
-                                      : `linear-gradient(90deg, ${meta.accent}88, ${meta.accent})`
+                                      ? `linear-gradient(90deg, ${meta.accent}bb, ${meta.accent})`
+                                      : `linear-gradient(90deg, ${meta.missColor}55, ${meta.missColor}cc)`
                                   }}
                                 />
                               </div>
