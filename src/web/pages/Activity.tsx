@@ -238,10 +238,14 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onOpenMetric
       {/* 1. STEPS CARD — Shifted to the VERY TOP */}
       <section id="steps" className="fh-card rounded-3xl p-4 space-y-4 transition-shadow">
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-[12.5px] font-bold uppercase tracking-wider" style={{ color: "var(--teal)" }}>Steps</div>
-            <div className="text-[19px] font-bold tracking-tight leading-snug truncate">{stepsSeries.rangeLabel}</div>
-          </div>
+          <button
+            type="button"
+            onClick={() => onOpenMetric?.("steps")}
+            className="min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer"
+          >
+            <div className="text-[12.5px] font-bold uppercase tracking-wider" style={{ color: "var(--teal)" }}>Steps ›</div>
+            <div className="text-[19px] font-bold tracking-tight leading-snug truncate" style={{ color: "var(--text)" }}>{stepsSeries.rangeLabel}</div>
+          </button>
           <PeriodNav
             offset={stepsOffset}
             onPrev={() => setStepsOffset((o) => o + 1)}
@@ -480,10 +484,14 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onOpenMetric
       {/* 4. Zone Minutes — universal BLUE, independent ‹ ›, graph on W/M/3M */}
       <section id="zone" className="fh-card rounded-3xl p-4 space-y-3 transition-shadow">
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-[13px] font-bold uppercase tracking-wider" style={{ color: "var(--sky)" }}>Zone Minutes</div>
+          <button
+            type="button"
+            onClick={() => onOpenMetric?.("zone_min")}
+            className="min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer"
+          >
+            <div className="text-[13px] font-bold uppercase tracking-wider" style={{ color: "var(--sky)" }}>Zone Minutes ›</div>
             <div className="text-[16px] font-semibold text-[var(--muted)] truncate">{azmSeries.rangeLabel}</div>
-          </div>
+          </button>
           <PeriodNav
             size="sm"
             offset={azmOffset}

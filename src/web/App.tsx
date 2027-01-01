@@ -630,17 +630,29 @@ export default function App() {
             ))}
           </div>
           <div className="fh-soft rounded-2xl p-3.5 space-y-2 text-[13px]">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <strong>{activeVital.name}</strong>
-              <span
-                className="text-[12px] font-bold px-2.5 py-0.5 rounded-full"
-                style={{
-                  background: activeVital.ok ? "var(--teal-soft)" : "rgba(225,29,72,0.14)",
-                  color: activeVital.ok ? "var(--teal)" : "var(--rose)"
-                }}
-              >
-                {activeVital.ok ? "In range" : "Out of range"}
-              </span>
+              <div className="flex items-center gap-1.5">
+                {(vSel === "hrv" || vSel === "rhr") && (
+                  <button
+                    type="button"
+                    onClick={() => openMetricDetail(vSel)}
+                    className="text-[11.5px] font-bold px-2.5 py-0.5 rounded-full border-0 cursor-pointer"
+                    style={{ background: "var(--surface)", color: activeVital.c }}
+                  >
+                    Full view ›
+                  </button>
+                )}
+                <span
+                  className="text-[12px] font-bold px-2.5 py-0.5 rounded-full"
+                  style={{
+                    background: activeVital.ok ? "var(--teal-soft)" : "rgba(225,29,72,0.14)",
+                    color: activeVital.ok ? "var(--teal)" : "var(--rose)"
+                  }}
+                >
+                  {activeVital.ok ? "In range" : "Out of range"}
+                </span>
+              </div>
             </div>
             <div className="flex items-baseline justify-between tabular">
               <strong className="text-xl" style={{ color: activeVital.c }}>{activeVital.val}</strong>
@@ -665,10 +677,17 @@ export default function App() {
             <div className="text-[12px] text-[var(--muted)]">{activeVital.note} · Resp excluded from readiness</div>
           </div>
           {/* Intraday Heart Rate Graph (Google Health dotted-zone style) */}
-          <div className="fh-soft rounded-2xl p-3.5 space-y-2">
-            <div className="text-[13px] font-bold text-[var(--text)]">Heart Rate Today</div>
+          <button
+            type="button"
+            onClick={() => openMetricDetail("heart_rate")}
+            className="w-full fh-soft rounded-2xl p-3.5 space-y-2 text-left border-0 cursor-pointer"
+          >
+            <div className="flex items-center justify-between">
+              <div className="text-[13px] font-bold text-[var(--text)]">Heart Rate Today</div>
+              <span className="text-[11.5px] font-bold" style={{ color: "#38bdf8" }}>Full view ›</span>
+            </div>
             <HeartRateZoneGraph samples={hrData?.samples || []} avgBpm={hrData?.avg || undefined} compact />
-          </div>
+          </button>
 
           <div className="fh-soft rounded-2xl p-3.5 flex items-center justify-between text-[13px]">
             <div>
