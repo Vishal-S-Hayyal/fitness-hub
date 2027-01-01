@@ -22,7 +22,7 @@ import {
   safeReplaceMealLog
 } from "./health-client";
 import { runIncrementalSync } from "./sync";
-import { askCoach, type CoachDraft } from "./coach";
+import { askCoach, readCoachMemory, type CoachDraft } from "./coach";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -566,6 +566,11 @@ app.get("/api/coach/messages", async (c) => {
     "SELECT * FROM (SELECT * FROM chat_messages ORDER BY id DESC LIMIT 60) ORDER BY id ASC"
   ).all();
   return c.json({ messages: rows.results || [] });
+});
+
+app.get("/api/coach/memory", async (c) => {
+  const memory = await readCoachMemory(c.env);
+  return c.json({ memory });
 });
 
 app.post("/api/coach/chat", async (c) => {

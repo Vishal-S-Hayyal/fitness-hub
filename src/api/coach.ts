@@ -44,6 +44,92 @@ export interface CoachDraft {
   };
 }
 
+export interface CoachMemory {
+  summary: string;
+  preferences: string[];
+  openThreads: string[];
+  recentDecisions: string[];
+  lastUpdatedDate: string;
+}
+
+interface CoachMemoryUpdate {
+  summary?: string;
+  addPreferences?: string[];
+  openThreads?: string[];
+  addDecision?: string;
+}
+
+export async function readCoachMemory(env: Env): Promise<CoachMemory> {
+  const empty: CoachMemory = {
+    summary: "",
+    preferences: [],
+    openThreads: [],
+    recentDecisions: [],
+    lastUpdatedDate: ""
+  };
+  try {
+    const row = await env.DB.prepare("SELECT memory_json FROM coach_memory WHERE id = 1").first<{ memory_json: string }>();
+    if (!row?.memory_json) return empty;
+    const parsed = JSON.parse(row.memory_json) as Partial<CoachMemory>;
+    return {
+      summary: typeof parsed.summary === "string" ? parsed.summary.slice(0, 700) : "",
+      preferences: Array.isArray(parsed.preferences) ? parsed.preferences.slice(-12) : [],
+      openThreads: Array.isArray(parsed.openThreads) ? parsed.openThreads.slice(-6) : [],
+      recentDecisions: Array.isArray(parsed.recentDecisions) ? parsed.recentDecisions.slice(-8) : [],
+      lastUpdatedDate: typeof parsed.lastUpdatedDate === "string" ? parsed.lastUpdatedDate : ""
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function dedupeCap(list: string[], max: number): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    const clean = String(raw || "").trim().slice(0, 140);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out.slice(-max);
+}
+
+function mergeCoachMemory(cur: CoachMemory, upd: CoachMemoryUpdate, today: string): CoachMemory {
+  return {
+    summary: typeof upd.summary === "string" && upd.summary.trim()
+      ? upd.summary.trim().slice(0, 700)
+      : cur.summary,
+    preferences: upd.addPreferences?.length
+      ? dedupeCap([...cur.preferences, ...upd.addPreferences], 12)
+      : cur.preferences,
+    openThreads: Array.isArray(upd.openThreads)
+      ? dedupeCap(upd.openThreads, 6)
+      : cur.openThreads,
+    recentDecisions: upd.addDecision && upd.addDecision.trim()
+      ? dedupeCap([...cur.recentDecisions, `${today}: ${upd.addDecision.trim()}`], 8)
+      : cur.recentDecisions,
+    lastUpdatedDate: today
+  };
+}
+
+async function saveCoachMemory(env: Env, memory: CoachMemory): Promise<void> {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS coach_memory (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      memory_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`
+  ).run();
+  await env.DB.prepare(
+    `INSERT INTO coach_memory (id, memory_json, updated_at)
+     VALUES (1, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET memory_json = excluded.memory_json, updated_at = excluded.updated_at`
+  ).bind(JSON.stringify(memory), new Date().toISOString()).run();
+}
+
 export interface CoachResponse {
   reply: string;
   draft: CoachDraft | null;
@@ -104,7 +190,8 @@ export async function buildCoachContext(env: Env) {
     scores30Res,
     syncStateRes,
     hrRes,
-    historyRes
+    historyRes,
+    coachMemory
   ] = await Promise.all([
     getGoals(env),
     computeCurrentStreak(env),
@@ -154,7 +241,8 @@ export async function buildCoachContext(env: Env) {
       "SELECT metric_name, last_synced_date, last_success_at, notes FROM sync_state ORDER BY metric_name"
     ).all<{ metric_name: string; last_synced_date: string | null; last_success_at: string | null; notes: string | null }>(),
     hrPromise,
-    env.DB.prepare("SELECT role, content FROM chat_messages ORDER BY id DESC LIMIT 10").all<{ role: string; content: string }>()
+    env.DB.prepare("SELECT role, content FROM chat_messages ORDER BY id DESC LIMIT 14").all<{ role: string; content: string }>(),
+    readCoachMemory(env)
   ]);
 
   // Deduplicate sleep_sessions to main/longest session per date
@@ -315,7 +403,8 @@ export async function buildCoachContext(env: Env) {
     recent7Ledger,
     syncRows,
     syncAgeMin,
-    history: (historyRes.results || []).reverse()
+    history: (historyRes.results || []).reverse(),
+    coachMemory
   };
 }
 
@@ -350,7 +439,8 @@ export async function askCoach(
     recent7Ledger,
     syncRows,
     syncAgeMin,
-    history
+    history,
+    coachMemory
   } = ctx;
 
   const nowIso = new Date().toISOString();
@@ -482,6 +572,9 @@ ${JSON.stringify(recent7Ledger)}
 RECENT WORKOUTS (last 14 days):
 ${workoutsText}
 
+PERSISTENT COACH MEMORY (structured rolling context stored in D1 across all chats):
+${JSON.stringify(coachMemory)}
+
 SYNC FRESHNESS (overall age: ${syncAgeMin == null ? "unknown" : `${syncAgeMin} min`}):
 ${syncText}
 
@@ -500,6 +593,12 @@ Respond ONLY with a valid JSON object (no markdown fences):
   } OR {
     "type": "plan_update",
     "planUpdate": { "dayOfWeek": "Mon|Tue|Wed|Thu|Fri|Sat|Sun", "addExercise": { "name": "...", "weightNote": "...", "status": "add" }, "removeExerciseName": "..." }
+  },
+  "memoryUpdate": null OR {
+    "summary": "Updated 1-3 sentence rolling summary of ongoing focus/progress (no transient numbers that live in D1)",
+    "addPreferences": ["Durable new preference/habit learned from this turn"],
+    "openThreads": ["Only still-unresolved questions/plans (replaces list)"],
+    "addDecision": "Short note if a meal/workout/plan decision happened this turn"
   }
 }
 SMART LOGGING & CAUTIOUS DELETE RULES:
@@ -507,10 +606,12 @@ SMART LOGGING & CAUTIOUS DELETE RULES:
 2. If duplicates DO exist, ONLY include the EXTRA copy ID(s) in delete_meals (prefer deleting source='chat'/'manual' over 'google_sync') so the original meal is ALWAYS preserved.
 3. If the user explicitly asks to delete a specific named meal that is NOT a duplicate, be cautious: confirm its exact name and calories in your reply and emit a single delete_meals draft with its exact id.
 4. Before emitting a "logs" draft for meals, check TODAY'S LOGGED MEALS: if a very similar meal (same name + similar calories) is ALREADY logged today, do NOT silently draft a duplicate — point out it's already logged and ask if they had a second serving.
-5. Never tell the user you cannot delete 3rd-party meals (deleted 3rd-party entries are tombstoned locally and never re-imported by sync).`;
+5. Never tell the user you cannot delete 3rd-party meals (deleted 3rd-party entries are tombstoned locally and never re-imported by sync).
+6. Only include "memoryUpdate" when something durable changed (preference, ongoing plan, open thread, or key decision); otherwise set "memoryUpdate": null.`;
 
   let reply = "";
   let draft: CoachDraft | null = null;
+  let memoryUpdate: CoachMemoryUpdate | null = null;
   let usedFallback = false;
 
   let modelUsed: string | undefined;
@@ -684,12 +785,20 @@ SMART LOGGING & CAUTIOUS DELETE RULES:
         }
         try {
           const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/, "").trim();
-          const parsed = JSON.parse(cleaned) as { reply?: string; draft?: CoachDraft | null };
+          const parsed = JSON.parse(cleaned) as {
+            reply?: string;
+            draft?: CoachDraft | null;
+            memoryUpdate?: CoachMemoryUpdate | null;
+          };
           reply = parsed.reply || rawText;
           draft = parsed.draft || null;
+          memoryUpdate = parsed.memoryUpdate || null;
         } catch {
           reply = rawText || "Could not parse AI Coach response.";
           draft = null;
+        }
+        if (memoryUpdate) {
+          await saveCoachMemory(env, mergeCoachMemory(coachMemory, memoryUpdate, today)).catch(() => {});
         }
         break;
       }
