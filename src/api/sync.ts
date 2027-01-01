@@ -209,33 +209,53 @@ export async function runIncrementalSync(
     if (d) ensureAct(d).totalCal = Math.round(getRollupValue(dp, ["totalCalories.kcalSum", "kcalSum", "energyKcal", "value"]));
   }
 
-  for (const [date, v] of actMap.entries()) {
-    await env.DB.prepare(
-      `INSERT INTO daily_activity (date, steps, distance_km, active_minutes, active_zone_minutes, active_burn_kcal, total_calories_kcal, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(date) DO UPDATE SET
-         steps=CASE WHEN excluded.steps > 0 THEN excluded.steps ELSE daily_activity.steps END,
-         distance_km=CASE WHEN excluded.distance_km > 0 THEN excluded.distance_km ELSE daily_activity.distance_km END,
-         active_minutes=CASE WHEN excluded.active_minutes > 0 THEN excluded.active_minutes ELSE daily_activity.active_minutes END,
-         active_zone_minutes=CASE WHEN excluded.active_zone_minutes > 0 THEN excluded.active_zone_minutes ELSE daily_activity.active_zone_minutes END,
-         active_burn_kcal=CASE WHEN excluded.active_burn_kcal > 0 THEN excluded.active_burn_kcal ELSE daily_activity.active_burn_kcal END,
-         total_calories_kcal=CASE WHEN excluded.total_calories_kcal > 0 THEN excluded.total_calories_kcal ELSE daily_activity.total_calories_kcal END,
-         updated_at=excluded.updated_at`
-    ).bind(date, v.steps, v.distanceKm, v.activeMin, v.zoneMin, v.activeBurn, v.totalCal, nowIso).run();
-    rowsUpserted += 1;
+async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSize = 80): Promise<void> {
+  for (let i = 0; i < stmts.length; i += chunkSize) {
+    await db.batch(stmts.slice(i, i + chunkSize));
+  }
+}
+
+  const actStmt = env.DB.prepare(
+    `INSERT INTO daily_activity (date, steps, distance_km, active_minutes, active_zone_minutes, active_burn_kcal, total_calories_kcal, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(date) DO UPDATE SET
+       steps=CASE WHEN excluded.steps > 0 THEN excluded.steps ELSE daily_activity.steps END,
+       distance_km=CASE WHEN excluded.distance_km > 0 THEN excluded.distance_km ELSE daily_activity.distance_km END,
+       active_minutes=CASE WHEN excluded.active_minutes > 0 THEN excluded.active_minutes ELSE daily_activity.active_minutes END,
+       active_zone_minutes=CASE WHEN excluded.active_zone_minutes > 0 THEN excluded.active_zone_minutes ELSE daily_activity.active_zone_minutes END,
+       active_burn_kcal=CASE WHEN excluded.active_burn_kcal > 0 THEN excluded.active_burn_kcal ELSE daily_activity.active_burn_kcal END,
+       total_calories_kcal=CASE WHEN excluded.total_calories_kcal > 0 THEN excluded.total_calories_kcal ELSE daily_activity.total_calories_kcal END,
+       updated_at=excluded.updated_at`
+  );
+  const actBatch = Array.from(actMap.entries()).map(([date, v]) =>
+    actStmt.bind(date, v.steps, v.distanceKm, v.activeMin, v.zoneMin, v.activeBurn, v.totalCal, nowIso)
+  );
+  if (actBatch.length > 0) {
+    await flushBatch(env.DB, actBatch);
+    rowsUpserted += actBatch.length;
   }
 
   // 2) Reconcile sleep, workouts, nutrition, hydration, vitals, heart-rate
-  // Verified filters:
-  // - sleep: sleep.interval.end_time (physical)
-  // - exercise: exercise.interval.civil_start_time (civil date only!)
-  // - nutrition-log / hydration-log: no filter (newest first pageSize=100 + stopWhen cutoff)
-  const sleepMaxPages = Math.min(16, Math.max(3, Math.ceil((lookbackDays * 2.2) / 25)));
-  const exMaxPages = Math.min(16, Math.max(3, Math.ceil((lookbackDays * 2.5) / 25)));
-  const logMaxPages = Math.min(12, Math.max(2, Math.ceil(lookbackDays / 10)));
+  // Incremental HR watermark: only fetch from latest stored sample minus 15m overlap (unless backfill)
+  const sleepMaxPages = Math.min(16, Math.max(2, Math.ceil((lookbackDays * 2.2) / 25)));
+  const exMaxPages = Math.min(16, Math.max(2, Math.ceil((lookbackDays * 2.5) / 25)));
+  const logMaxPages = Math.min(12, Math.max(1, Math.ceil(lookbackDays / 10)));
   const vitalsMaxPages = Math.min(4, Math.max(1, Math.ceil(lookbackDays / 90)));
-  const hrLookbackDays = triggerType === "backfill" ? Math.min(7, lookbackDays) : Math.min(2, lookbackDays);
-  const hrStartIso = `${shiftDateYmd(istToday, -Math.max(1, hrLookbackDays) + 1)}T00:00:00.000Z`;
+  let hrStartIso = `${shiftDateYmd(istToday, -Math.max(1, triggerType === "backfill" ? Math.min(7, lookbackDays) : 1) + 1)}T00:00:00.000Z`;
+  if (triggerType !== "backfill") {
+    try {
+      const latestHr = await env.DB.prepare("SELECT MAX(ts) AS max_ts FROM heart_rate_samples").first<{ max_ts: string | null }>();
+      if (latestHr?.max_ts) {
+        const wmMs = Date.parse(latestHr.max_ts) - 15 * 60_000;
+        const floorMs = Date.now() - 36 * 3600_000;
+        if (!Number.isNaN(wmMs)) {
+          hrStartIso = new Date(Math.max(wmMs, floorMs)).toISOString();
+        }
+      }
+    } catch {
+      // Table may not exist on very first run; fallback window applies.
+    }
+  }
 
   const stopBeforeStartDate = (dp: Record<string, unknown>, nestedKey: string): boolean => {
     const obj = (dp[nestedKey] as Record<string, unknown>) || dp;
@@ -261,7 +281,7 @@ export async function runIncrementalSync(
       fetchReconcilePaginated(accessToken, "daily-sleep-temperature-derivations", undefined, 100, vitalsMaxPages),
       fetchReconcilePaginated(accessToken, "weight", undefined, 100, 3),
       fetchReconcilePaginated(accessToken, "body-fat", undefined, 100, 3),
-      fetchReconcilePaginated(accessToken, "heart-rate", `heart_rate.sample_time.physical_time >= "${hrStartIso}" AND heart_rate.sample_time.physical_time < "${endIso}"`, 1000, 6)
+      fetchReconcilePaginated(accessToken, "heart-rate", `heart_rate.sample_time.physical_time >= "${hrStartIso}" AND heart_rate.sample_time.physical_time < "${endIso}"`, 1000, triggerType === "backfill" ? 6 : 3)
     ]);
 
   // Persist 1-min intraday HR samples for V Profile & Workout Detail graphs (D1 has 5 GB headroom)
@@ -357,7 +377,16 @@ export async function runIncrementalSync(
     if (rr.truncated && rr.errors.length === 0) errors.push(`${label} [truncated]`);
   }
 
-  // Sleep sessions (uses dataPointName + stagesSummary array!)
+  // Sleep sessions (batched)
+  const sleepStmt = env.DB.prepare(
+    `INSERT INTO sleep_sessions (id, date, start_time, end_time, duration_min, deep_min, rem_min, light_min, awake_min, efficiency_pct, is_main_sleep, raw_json, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       duration_min=excluded.duration_min, deep_min=excluded.deep_min, rem_min=excluded.rem_min,
+       light_min=excluded.light_min, awake_min=excluded.awake_min, efficiency_pct=excluded.efficiency_pct,
+       raw_json=excluded.raw_json, updated_at=excluded.updated_at`
+  );
+  const sleepBatch: D1PreparedStatement[] = [];
   for (const dp of sleepRes.dataPoints) {
     const sl = (dp.sleep as Record<string, unknown>) || dp;
     const interval = (sl.interval as Record<string, unknown>) || {};
@@ -372,24 +401,27 @@ export async function runIncrementalSync(
     const durationMin = stages.asleep > 0 ? stages.asleep : Math.max(0, rawDur - stages.awake);
     const efficiency = rawDur > 0 ? Number(((durationMin / rawDur) * 100).toFixed(1)) : 0;
     const meta = (sl.metadata as Record<string, unknown>) || {};
-    await env.DB.prepare(
-      `INSERT INTO sleep_sessions (id, date, start_time, end_time, duration_min, deep_min, rem_min, light_min, awake_min, efficiency_pct, is_main_sleep, raw_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         duration_min=excluded.duration_min, deep_min=excluded.deep_min, rem_min=excluded.rem_min,
-         light_min=excluded.light_min, awake_min=excluded.awake_min, efficiency_pct=excluded.efficiency_pct,
-         raw_json=excluded.raw_json, updated_at=excluded.updated_at`
-    ).bind(
+    sleepBatch.push(sleepStmt.bind(
       id, date, startTime, endTime, durationMin,
       stages.deep, stages.rem, stages.light, stages.awake, efficiency,
       meta.mainSleep === false || sl.mainSleep === false ? 0 : 1,
       JSON.stringify({ stages: sl.stages || [], summary: sl.summary || {} }).slice(0, 16000),
       nowIso
-    ).run();
-    rowsUpserted += 1;
+    ));
+  }
+  if (sleepBatch.length > 0) {
+    await flushBatch(env.DB, sleepBatch);
+    rowsUpserted += sleepBatch.length;
   }
 
-  // Workouts
+  // Workouts (batched)
+  const workoutStmt = env.DB.prepare(
+    `INSERT INTO workouts (id, date, name, exercise_type, start_time, end_time, duration_min, active_kcal, avg_hr, has_gps, notes, raw_json, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       name=excluded.name, active_kcal=excluded.active_kcal, avg_hr=excluded.avg_hr, duration_min=excluded.duration_min, updated_at=excluded.updated_at`
+  );
+  const workoutBatch: D1PreparedStatement[] = [];
   for (const dp of exerciseRes.dataPoints) {
     const ex = (dp.exercise as Record<string, unknown>) || dp;
     const interval = (ex.interval as Record<string, unknown>) || {};
@@ -403,12 +435,7 @@ export async function runIncrementalSync(
     const activeKcal = Math.round(extractNumber(ex, ["metricsSummary.caloriesKcal", "metricsSummary.activeEnergyBurned.kcal", "energyBurned.kcal", "caloriesKcal"]) ?? 0);
     const avgHr = extractNumber(ex, ["metricsSummary.averageHeartRateBpm", "metricsSummary.averageHeartRate.beatsPerMinute", "averageHeartRateBpm"]);
     const hasGps = ex.route || ex.hasGps ? 1 : 0;
-    await env.DB.prepare(
-      `INSERT INTO workouts (id, date, name, exercise_type, start_time, end_time, duration_min, active_kcal, avg_hr, has_gps, notes, raw_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         name=excluded.name, active_kcal=excluded.active_kcal, avg_hr=excluded.avg_hr, duration_min=excluded.duration_min, updated_at=excluded.updated_at`
-    ).bind(
+    workoutBatch.push(workoutStmt.bind(
       id, date,
       String(ex.displayName || ex.exerciseType || "Workout"),
       String(ex.exerciseType || "WORKOUT"),
@@ -416,11 +443,26 @@ export async function runIncrementalSync(
       ex.notes ? String(ex.notes) : null,
       JSON.stringify(ex).slice(0, 4000),
       nowIso
-    ).run();
-    rowsUpserted += 1;
+    ));
+  }
+  if (workoutBatch.length > 0) {
+    await flushBatch(env.DB, workoutBatch);
+    rowsUpserted += workoutBatch.length;
   }
 
-  // Nutrition logs
+  // Nutrition logs (batched)
+  const nutStmt = env.DB.prepare(
+    `INSERT INTO nutrition_logs (id, date, start_time, end_time, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'google_sync', ?)
+     ON CONFLICT(id) DO UPDATE SET
+       meal_name=excluded.meal_name, calories_kcal=excluded.calories_kcal,
+       protein_g=CASE WHEN excluded.protein_g > 0 THEN excluded.protein_g ELSE nutrition_logs.protein_g END,
+       carbs_g=CASE WHEN excluded.carbs_g > 0 THEN excluded.carbs_g ELSE nutrition_logs.carbs_g END,
+       fat_g=CASE WHEN excluded.fat_g > 0 THEN excluded.fat_g ELSE nutrition_logs.fat_g END,
+       fiber_g=CASE WHEN excluded.fiber_g > 0 THEN excluded.fiber_g ELSE nutrition_logs.fiber_g END,
+       updated_at=excluded.updated_at`
+  );
+  const nutBatch: D1PreparedStatement[] = [];
   for (const dp of nutRes.dataPoints) {
     const nl = (dp.nutritionLog as Record<string, unknown>) || dp;
     const interval = (nl.interval as Record<string, unknown>) || {};
@@ -436,22 +478,20 @@ export async function runIncrementalSync(
     const fat = extractNumber(nl, ["totalFat.grams", "fatGrams"]) ?? 0;
     const protein = getNutrientGrams(dp, ["PROTEIN"]);
     const fiber = getNutrientGrams(dp, ["DIETARY_FIBER", "FIBER"]);
-
-    await env.DB.prepare(
-      `INSERT INTO nutrition_logs (id, date, start_time, end_time, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'google_sync', ?)
-       ON CONFLICT(id) DO UPDATE SET
-         meal_name=excluded.meal_name, calories_kcal=excluded.calories_kcal,
-         protein_g=CASE WHEN excluded.protein_g > 0 THEN excluded.protein_g ELSE nutrition_logs.protein_g END,
-         carbs_g=CASE WHEN excluded.carbs_g > 0 THEN excluded.carbs_g ELSE nutrition_logs.carbs_g END,
-         fat_g=CASE WHEN excluded.fat_g > 0 THEN excluded.fat_g ELSE nutrition_logs.fat_g END,
-         fiber_g=CASE WHEN excluded.fiber_g > 0 THEN excluded.fiber_g ELSE nutrition_logs.fiber_g END,
-         updated_at=excluded.updated_at`
-    ).bind(id, date, startTime, endTime, String(nl.mealType || "SNACK"), String(nl.foodDisplayName || "Meal"), kcal, protein, carbs, fat, fiber, nowIso).run();
-    rowsUpserted += 1;
+    nutBatch.push(nutStmt.bind(id, date, startTime, endTime, String(nl.mealType || "SNACK"), String(nl.foodDisplayName || "Meal"), kcal, protein, carbs, fat, fiber, nowIso));
+  }
+  if (nutBatch.length > 0) {
+    await flushBatch(env.DB, nutBatch);
+    rowsUpserted += nutBatch.length;
   }
 
-  // Hydration logs
+  // Hydration logs (batched)
+  const hydStmt = env.DB.prepare(
+    `INSERT INTO hydration_logs (id, date, start_time, end_time, volume_ml, drink_type, source, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'water', 'google_sync', ?)
+     ON CONFLICT(id) DO UPDATE SET volume_ml=excluded.volume_ml, updated_at=excluded.updated_at`
+  );
+  const hydBatch: D1PreparedStatement[] = [];
   for (const dp of hydRes.dataPoints) {
     const hl = (dp.hydrationLog as Record<string, unknown>) || dp;
     const interval = (hl.interval as Record<string, unknown>) || {};
@@ -466,12 +506,11 @@ export async function runIncrementalSync(
     const liters = extractNumber(hl, ["volume.liters", "amountConsumed.liters"]);
     const ml = Math.round(mlDirect ?? (liters !== null ? liters * 1000 : 0));
     if (ml <= 0) continue;
-    await env.DB.prepare(
-      `INSERT INTO hydration_logs (id, date, start_time, end_time, volume_ml, drink_type, source, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'water', 'google_sync', ?)
-       ON CONFLICT(id) DO UPDATE SET volume_ml=excluded.volume_ml, updated_at=excluded.updated_at`
-    ).bind(id, date, startTime, endTime, ml, nowIso).run();
-    rowsUpserted += 1;
+    hydBatch.push(hydStmt.bind(id, date, startTime, endTime, ml, nowIso));
+  }
+  if (hydBatch.length > 0) {
+    await flushBatch(env.DB, hydBatch);
+    rowsUpserted += hydBatch.length;
   }
 
   // Daily vitals merge map (robust date & value extraction for v4)
@@ -546,48 +585,57 @@ export async function runIncrementalSync(
     if (d && delta !== null) ensureVit(d).temp = Number(delta.toFixed(2));
   }
 
-  for (const [date, v] of vitMap.entries()) {
-    await env.DB.prepare(
-      `INSERT INTO vitals_daily (date, rhr_bpm, hrv_ms, spo2_pct, resp_rate, vo2_max, skin_temp_delta, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(date) DO UPDATE SET
-         rhr_bpm=COALESCE(excluded.rhr_bpm, vitals_daily.rhr_bpm),
-         hrv_ms=COALESCE(excluded.hrv_ms, vitals_daily.hrv_ms),
-         spo2_pct=COALESCE(excluded.spo2_pct, vitals_daily.spo2_pct),
-         resp_rate=COALESCE(excluded.resp_rate, vitals_daily.resp_rate),
-         vo2_max=COALESCE(excluded.vo2_max, vitals_daily.vo2_max),
-         skin_temp_delta=COALESCE(excluded.skin_temp_delta, vitals_daily.skin_temp_delta),
-         updated_at=excluded.updated_at`
-    ).bind(date, v.rhr ?? null, v.hrv ?? null, v.spo2 ?? null, v.resp ?? null, v.vo2 ?? null, v.temp ?? null, nowIso).run();
-    rowsUpserted += 1;
+  const vitStmt = env.DB.prepare(
+    `INSERT INTO vitals_daily (date, rhr_bpm, hrv_ms, spo2_pct, resp_rate, vo2_max, skin_temp_delta, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(date) DO UPDATE SET
+       rhr_bpm=COALESCE(excluded.rhr_bpm, vitals_daily.rhr_bpm),
+       hrv_ms=COALESCE(excluded.hrv_ms, vitals_daily.hrv_ms),
+       spo2_pct=COALESCE(excluded.spo2_pct, vitals_daily.spo2_pct),
+       resp_rate=COALESCE(excluded.resp_rate, vitals_daily.resp_rate),
+       vo2_max=COALESCE(excluded.vo2_max, vitals_daily.vo2_max),
+       skin_temp_delta=COALESCE(excluded.skin_temp_delta, vitals_daily.skin_temp_delta),
+       updated_at=excluded.updated_at`
+  );
+  const vitBatch = Array.from(vitMap.entries()).map(([date, v]) =>
+    vitStmt.bind(date, v.rhr ?? null, v.hrv ?? null, v.spo2 ?? null, v.resp ?? null, v.vo2 ?? null, v.temp ?? null, nowIso)
+  );
+  if (vitBatch.length > 0) {
+    await flushBatch(env.DB, vitBatch);
+    rowsUpserted += vitBatch.length;
   }
 
-  // Body metrics
+  // Body metrics (batched)
+  const bodyBatch: D1PreparedStatement[] = [];
+  const wtStmt = env.DB.prepare(
+    `INSERT INTO body_metrics (id, date, sample_time, weight_kg, source, updated_at)
+     VALUES (?, ?, ?, ?, 'google_sync', ?)
+     ON CONFLICT(id) DO UPDATE SET weight_kg=excluded.weight_kg, updated_at=excluded.updated_at`
+  );
   for (const dp of wtRes.dataPoints) {
     const w = (dp.weight as Record<string, unknown>) || dp;
     const t = String((w.sampleTime as Record<string, unknown>)?.physicalTime || dp.updateTime || "");
     const grams = extractNumber(w, ["weightGrams", "grams"]);
     if (!t || !grams) continue;
     const id = String(dp.dataPointName || dp.name || dp.id || `wt_${t}`);
-    await env.DB.prepare(
-      `INSERT INTO body_metrics (id, date, sample_time, weight_kg, source, updated_at)
-       VALUES (?, ?, ?, ?, 'google_sync', ?)
-       ON CONFLICT(id) DO UPDATE SET weight_kg=excluded.weight_kg, updated_at=excluded.updated_at`
-    ).bind(id, isoToIstDate(t), t, Number((grams / 1000).toFixed(2)), nowIso).run();
-    rowsUpserted += 1;
+    bodyBatch.push(wtStmt.bind(id, isoToIstDate(t), t, Number((grams / 1000).toFixed(2)), nowIso));
   }
+  const bfStmt = env.DB.prepare(
+    `INSERT INTO body_metrics (id, date, sample_time, body_fat_pct, source, updated_at)
+     VALUES (?, ?, ?, ?, 'google_sync', ?)
+     ON CONFLICT(id) DO UPDATE SET body_fat_pct=excluded.body_fat_pct, updated_at=excluded.updated_at`
+  );
   for (const dp of bfRes.dataPoints) {
     const bf = (dp.bodyFat as Record<string, unknown>) || dp;
     const t = String((bf.sampleTime as Record<string, unknown>)?.physicalTime || dp.updateTime || "");
     const pct = extractNumber(bf, ["percentage"]);
     if (!t || !pct) continue;
     const id = String(dp.dataPointName || dp.name || dp.id || `bf_${t}`);
-    await env.DB.prepare(
-      `INSERT INTO body_metrics (id, date, sample_time, body_fat_pct, source, updated_at)
-       VALUES (?, ?, ?, ?, 'google_sync', ?)
-       ON CONFLICT(id) DO UPDATE SET body_fat_pct=excluded.body_fat_pct, updated_at=excluded.updated_at`
-    ).bind(id, isoToIstDate(t), t, Number(pct.toFixed(1)), nowIso).run();
-    rowsUpserted += 1;
+    bodyBatch.push(bfStmt.bind(id, isoToIstDate(t), t, Number(pct.toFixed(1)), nowIso));
+  }
+  if (bodyBatch.length > 0) {
+    await flushBatch(env.DB, bodyBatch);
+    rowsUpserted += bodyBatch.length;
   }
 
   touchedDates.add(istToday);

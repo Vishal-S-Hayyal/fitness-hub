@@ -241,9 +241,10 @@ export default function App() {
     if (syncing) return;
     setSyncing(true);
     try {
+      const lookbackDays = triggerType === "open" ? 2 : 7;
       const res = await apiFetch<{ status: string; rowsUpserted: number; errors: string[] }>("/api/sync/run", {
         method: "POST",
-        body: JSON.stringify({ triggerType, lookbackDays: 30 })
+        body: JSON.stringify({ triggerType, lookbackDays })
       });
       setRefreshTick((t) => t + 1);
       if (triggerType === "manual") {
@@ -253,12 +254,37 @@ export default function App() {
       if (triggerType === "manual") {
         const raw = e instanceof Error ? e.message : "Error";
         const isHtmlBlock = raw.includes("<html") || raw.includes("ns-template-wrap") || (raw.includes("403") && raw.includes("<"));
-        showToast(isHtmlBlock ? "Sync blocked by network/proxy (403) — 30m auto-sync still runs" : `Sync failed: ${raw.slice(0, 80)}`);
+        showToast(isHtmlBlock ? "Sync blocked by network/proxy (403) — 5m auto-sync still runs" : `Sync failed: ${raw.slice(0, 80)}`);
       }
     } finally {
       setSyncing(false);
     }
   };
+
+  // Instant focus/resume auto-refresh (Android Recent Apps & tab reopen)
+  // 1. Immediately bumps refreshTick (<50ms D1 read) so latest cron data shows instantly.
+  // 2. If last sync is >3 min old, quietly triggers a fast 2-day hot sync in the background.
+  const lastFocusRefreshRef = useRef(0);
+  useEffect(() => {
+    if (!auth.authenticated) return;
+    const onResume = () => {
+      if (document.visibilityState && document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 1500) return;
+      lastFocusRefreshRef.current = now;
+      setRefreshTick((t) => t + 1);
+      const ageMs = lastSyncedAt ? now - Date.parse(lastSyncedAt) : Infinity;
+      if (ageMs > 3 * 60_000 && !syncing) {
+        void triggerSync("open");
+      }
+    };
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("focus", onResume);
+    return () => {
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("focus", onResume);
+    };
+  }, [auth.authenticated, lastSyncedAt, syncing]);
 
   if (auth.loading) {
     return (

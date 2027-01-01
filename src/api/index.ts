@@ -704,12 +704,16 @@ app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    // Tiered sync:
-    // - Every 30 min (:00, :30): refresh stale/historical metrics (90-day rolling window)
-    // - Every 15 min (:15, :45): refresh important/hot metrics (7-day window + 1-min HR)
-    const minute = new Date(controller.scheduledTime || Date.now()).getUTCMinutes();
-    const isDeepRefresh = minute % 30 === 0;
-    const lookbackDays = isDeepRefresh ? 90 : 7;
+    // 3-tier fast sync schedule (288 runs/day = 0.28% of free Worker quota):
+    // - Every 5 min: fast hot sync (2-day activity + incremental HR + recent logs) ~1–3s
+    // - Every 30 min (:00, :30): warm reconcile (7-day window)
+    // - Every 6 hours (00/06/12/18 UTC :00): deep historical reconcile (90-day window)
+    const dt = new Date(controller.scheduledTime || Date.now());
+    const minute = dt.getUTCMinutes();
+    const hour = dt.getUTCHours();
+    const isDeep = minute === 0 && hour % 6 === 0;
+    const isWarm = minute % 30 === 0;
+    const lookbackDays = isDeep ? 90 : isWarm ? 7 : 2;
     ctx.waitUntil(runIncrementalSync(env, "cron", lookbackDays));
   }
 } satisfies ExportedHandler<Env>;
