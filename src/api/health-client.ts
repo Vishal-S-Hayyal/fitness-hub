@@ -2,12 +2,16 @@ import { IST_OFFSET_STR, logJson, parseYmdUtc } from "./env";
 
 const HEALTH_API_BASE = "https://health.googleapis.com/v4/users/me";
 
-// High-density types capped at <=14 days per dailyRollUp request
+// High-density & activity types chunked safely at <=14 days per dailyRollUp request
 const SHORT_ROLLUP_TYPES = new Set([
   "calories-in-heart-rate-zone",
   "heart-rate",
   "active-minutes",
-  "total-calories"
+  "active-zone-minutes",
+  "active-energy-burned",
+  "total-calories",
+  "steps",
+  "distance"
 ]);
 
 export interface HealthApiError {
@@ -19,6 +23,7 @@ export interface HealthApiError {
 export interface RollupResult {
   rollupDataPoints: Record<string, unknown>[];
   errors: HealthApiError[];
+  truncated: boolean;
 }
 
 export interface ReconcileResult {
@@ -62,10 +67,15 @@ export function resolveInterval(startIso: string, endIso: string | undefined, de
   };
 }
 
+async function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function healthRequest<T = Record<string, unknown>>(
   accessToken: string,
   path: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  retries = 1
 ): Promise<{ data: T } | { error: HealthApiError }> {
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${accessToken}`);
@@ -74,8 +84,23 @@ async function healthRequest<T = Record<string, unknown>>(
     headers.set("Content-Type", "application/json");
   }
 
-  const resp = await fetch(`${HEALTH_API_BASE}${path}`, { ...init, headers });
-  if (!resp.ok) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const resp = await fetch(`${HEALTH_API_BASE}${path}`, { ...init, headers });
+    if (resp.ok) {
+      const text = await resp.text();
+      if (!text) return { data: {} as T };
+      try {
+        return { data: JSON.parse(text) as T };
+      } catch {
+        return { data: {} as T };
+      }
+    }
+    const isTransient = resp.status === 429 || resp.status >= 500;
+    if (isTransient && attempt < retries) {
+      const jitter = Math.floor(Math.random() * 250);
+      await sleepMs(400 * (attempt + 1) + jitter);
+      continue;
+    }
     const txt = await resp.text();
     const err: HealthApiError = {
       endpoint: path,
@@ -85,13 +110,8 @@ async function healthRequest<T = Record<string, unknown>>(
     logJson("warn", "google_health_api_error", { endpoint: path, status: resp.status, message: err.message.slice(0, 200) });
     return { error: err };
   }
-  const text = await resp.text();
-  if (!text) return { data: {} as T };
-  try {
-    return { data: JSON.parse(text) as T };
-  } catch {
-    return { data: {} as T };
-  }
+
+  return { error: { endpoint: path, status: 500, message: "Exhausted retries" } };
 }
 
 export async function fetchDailyRollupChunked(
@@ -115,29 +135,47 @@ export async function fetchDailyRollupChunked(
 
   const rollupDataPoints: Record<string, unknown>[] = [];
   const errors: HealthApiError[] = [];
+  let truncated = false;
 
   for (const ch of chunks) {
-    const res = await healthRequest<{ rollupDataPoints?: Record<string, unknown>[] }>(
-      accessToken,
-      `/dataTypes/${encodeURIComponent(dataType)}/dataPoints:dailyRollUp`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          range: {
-            start: toCivilDateTime(ch.start),
-            end: toCivilDateTime(ch.end)
-          },
-          windowSizeDays: 1,
-          pageSize: maxSpan,
-          dataSourceFamily: `users/me/dataSourceFamilies/${dataSourceFamily}`
-        })
+    let pageToken: string | undefined;
+    let pages = 0;
+    const maxChunkPages = 4;
+
+    while (pages < maxChunkPages) {
+      const res = await healthRequest<{ rollupDataPoints?: Record<string, unknown>[]; nextPageToken?: string }>(
+        accessToken,
+        `/dataTypes/${encodeURIComponent(dataType)}/dataPoints:dailyRollUp`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            range: {
+              start: toCivilDateTime(ch.start),
+              end: toCivilDateTime(ch.end)
+            },
+            windowSizeDays: 1,
+            pageSize: maxSpan,
+            ...(pageToken ? { pageToken } : {}),
+            dataSourceFamily: `users/me/dataSourceFamilies/${dataSourceFamily}`
+          })
+        }
+      );
+      if ("error" in res) {
+        errors.push(res.error);
+        truncated = true;
+        break;
       }
-    );
-    if ("error" in res) errors.push(res.error);
-    else if (Array.isArray(res.data.rollupDataPoints)) rollupDataPoints.push(...res.data.rollupDataPoints);
+      if (Array.isArray(res.data.rollupDataPoints)) {
+        rollupDataPoints.push(...res.data.rollupDataPoints);
+      }
+      pageToken = typeof res.data.nextPageToken === "string" && res.data.nextPageToken ? res.data.nextPageToken : undefined;
+      pages += 1;
+      if (!pageToken) break;
+    }
+    if (pageToken) truncated = true;
   }
 
-  return { rollupDataPoints, errors };
+  return { rollupDataPoints, errors, truncated };
 }
 
 export async function fetchReconcilePaginated(
@@ -145,7 +183,8 @@ export async function fetchReconcilePaginated(
   dataType: string,
   filter?: string,
   pageSize = 100,
-  maxPages = 3
+  maxPages = 5,
+  stopWhen?: (dp: Record<string, unknown>) => boolean
 ): Promise<ReconcileResult> {
   const effectivePageSize = dataType === "sleep" || dataType === "exercise" ? Math.min(pageSize, 25) : pageSize;
   const dataPoints: Record<string, unknown>[] = [];
@@ -162,10 +201,20 @@ export async function fetchReconcilePaginated(
       `/dataTypes/${encodeURIComponent(dataType)}/dataPoints:reconcile?${params.toString()}`
     );
     if ("error" in res) {
-      return { dataPoints, error: res.error, truncated: false };
+      return { dataPoints, error: res.error, truncated: true };
     }
+    let stoppedEarly = false;
     if (Array.isArray(res.data.dataPoints)) {
-      dataPoints.push(...res.data.dataPoints);
+      for (const dp of res.data.dataPoints) {
+        if (stopWhen && stopWhen(dp)) {
+          stoppedEarly = true;
+          break;
+        }
+        dataPoints.push(dp);
+      }
+    }
+    if (stoppedEarly) {
+      return { dataPoints, truncated: false };
     }
     pageToken = typeof res.data.nextPageToken === "string" && res.data.nextPageToken ? res.data.nextPageToken : undefined;
     pages += 1;

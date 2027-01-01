@@ -122,6 +122,46 @@ app.get("/api/today", async (c) => {
       computeCurrentStreak(c.env)
     ]);
 
+  const sc = score as { custom_readiness_score?: number | null; hrv_zscore_14d?: number | null; rhr_zscore_14d?: number | null; calories_in?: number | null } | null;
+  const sl = sleep as { efficiency_pct?: number | null; duration_min?: number | null } | null;
+  const vt = vitals as { hrv_ms?: number | null; rhr_bpm?: number | null; spo2_pct?: number | null } | null;
+  const act = activity as { steps?: number | null } | null;
+  const syncRow = syncState as { last_success_at?: string | null; notes?: string | null } | null;
+
+  const components = [
+    { key: "sleep", label: "Sleep Efficiency", weight: 0.35, value: sl?.efficiency_pct ?? null, unit: "%", status: sl?.efficiency_pct != null ? "ok" : "missing" },
+    { key: "hrv",   label: "Overnight HRV",    weight: 0.35, value: vt?.hrv_ms ?? null,         unit: "ms", status: vt?.hrv_ms != null ? "ok" : "missing" },
+    { key: "rhr",   label: "Resting HR",       weight: 0.20, value: vt?.rhr_bpm ?? null,        unit: "bpm", status: vt?.rhr_bpm != null ? "ok" : "missing" },
+    { key: "spo2",  label: "Blood Oxygen",     weight: 0.10, value: vt?.spo2_pct ?? null,       unit: "%", status: vt?.spo2_pct != null ? "ok" : "missing" }
+  ];
+  const presentWeight = components.filter((cm) => cm.status === "ok").reduce((s, cm) => s + cm.weight, 0);
+  const coveragePct = Math.round(presentWeight * 100);
+  const readinessScore = sc?.custom_readiness_score != null ? Math.round(sc.custom_readiness_score) : null;
+  const readiness = {
+    score: readinessScore,
+    label: readinessScore == null ? "Insufficient data" : readinessScore >= 80 ? "Ready to push" : readinessScore >= 60 ? "Good to train" : "Take it easy",
+    confidence: coveragePct >= 80 ? "high" : coveragePct >= 50 ? "medium" : "low",
+    data_coverage_pct: coveragePct,
+    algorithm_version: "readiness-v2",
+    components
+  };
+
+  const ageMinutes = syncRow?.last_success_at
+    ? Math.max(0, Math.round((Date.now() - Date.parse(syncRow.last_success_at)) / 60_000))
+    : null;
+  const freshness = {
+    lastSyncedAt: syncRow?.last_success_at ?? null,
+    ageMinutes,
+    stale: ageMinutes == null || ageMinutes > 90
+  };
+  const missingness = {
+    activity: !act ? "unsynced" : (act.steps ?? 0) === 0 ? "zero" : "present",
+    sleep: !sl ? "unsynced" : (sl.duration_min ?? 0) === 0 ? "zero" : "present",
+    vitals: !vt ? "unsynced" : "present",
+    nutrition: (meals.results || []).length === 0 ? "unsynced" : "present",
+    hydration: (water.results || []).length === 0 ? "unsynced" : "present"
+  };
+
   return c.json({
     date,
     ist,
@@ -130,6 +170,9 @@ app.get("/api/today", async (c) => {
     score,
     sleep,
     vitals,
+    readiness,
+    freshness,
+    missingness,
     meals: meals.results || [],
     hydration: water.results || [],
     workouts: workouts.results || [],
@@ -170,7 +213,7 @@ app.get("/api/vitals", async (c) => {
   const [vitals, scores, body] = await Promise.all([
     c.env.DB.prepare("SELECT * FROM vitals_daily WHERE date >= ? ORDER BY date ASC").bind(start).all(),
     c.env.DB.prepare("SELECT date, hrv_zscore_14d, rhr_zscore_14d, custom_readiness_score FROM daily_custom_scores WHERE date >= ? ORDER BY date ASC").bind(start).all(),
-    c.env.DB.prepare("SELECT * FROM body_metrics ORDER BY sample_time DESC LIMIT 30").all()
+    c.env.DB.prepare("SELECT * FROM body_metrics WHERE date >= ? ORDER BY sample_time DESC").bind(start).all()
   ]);
   return c.json({
     days,
@@ -185,8 +228,8 @@ app.post("/api/sync/run", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { triggerType?: "open" | "manual" | "backfill"; lookbackDays?: number };
   const trigger = body.triggerType || "manual";
   const lookback = trigger === "backfill"
-    ? Math.min(90, Math.max(7, Number(body.lookbackDays || 45)))
-    : Math.min(30, Math.max(7, Number(body.lookbackDays || 21)));
+    ? Math.min(90, Math.max(7, Number(body.lookbackDays || 60)))
+    : Math.min(60, Math.max(7, Number(body.lookbackDays || 30)));
   const summary = await runIncrementalSync(c.env, trigger, lookback);
   return c.json(summary, summary.status === "error" ? 502 : 200);
 });

@@ -122,6 +122,14 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
 
   const [vitals, setVitals] = useState<{ hrv_ms: number | null; rhr_bpm: number | null } | null>(null);
   const [sleepEff, setSleepEff] = useState<number | null>(null);
+  const [readiness, setReadiness] = useState<{
+    score: number | null;
+    label: string;
+    confidence: "high" | "medium" | "low";
+    data_coverage_pct: number;
+    algorithm_version: string;
+    components: Array<{ key: string; label: string; weight: number; value: number | null; unit: string; status: string }>;
+  } | null>(null);
 
   // Always fetch up to 90 days so D/W/M/3M history is ready immediately
   useEffect(() => {
@@ -132,10 +140,22 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
         setDetected(res.detected || []);
       })
       .catch(() => {});
-    apiFetch<{ vitals: { hrv_ms: number | null; rhr_bpm: number | null } | null; sleep: { efficiency_pct: number } | null }>("/api/today")
+    apiFetch<{
+      vitals: { hrv_ms: number | null; rhr_bpm: number | null } | null;
+      sleep: { efficiency_pct: number } | null;
+      readiness?: {
+        score: number | null;
+        label: string;
+        confidence: "high" | "medium" | "low";
+        data_coverage_pct: number;
+        algorithm_version: string;
+        components: Array<{ key: string; label: string; weight: number; value: number | null; unit: string; status: string }>;
+      };
+    }>("/api/today")
       .then((res) => {
         setVitals(res.vitals || null);
         setSleepEff(res.sleep?.efficiency_pct ?? null);
+        setReadiness(res.readiness || null);
       })
       .catch(() => {});
   }, [refreshTick]);
@@ -183,7 +203,9 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
     [maps.azm, range, azmOffset]
   );
 
-  const readyScore = sleepEff ? Math.min(95, Math.round(sleepEff * 0.8)) : 76;
+  const readyScore = readiness?.score ?? null;
+  const readyLabel = readiness?.label ?? (readyScore == null ? "Insufficient data" : "Good to train");
+  const readyCoverage = readiness?.data_coverage_pct ?? 0;
   const circ = 2 * Math.PI * 22;
 
   const visibleWorkouts = showAllWorkouts ? workouts : workouts.slice(0, 3);
@@ -394,17 +416,19 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
                 </linearGradient>
               </defs>
               <circle cx="28" cy="28" r="22" fill="none" stroke="var(--surface-2)" strokeWidth="5.5" />
-              <circle cx="28" cy="28" r="22" fill="none" stroke="url(#actReadyGrad)" strokeWidth="5.5" strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={circ * (1 - readyScore / 100)} />
+              <circle cx="28" cy="28" r="22" fill="none" stroke="url(#actReadyGrad)" strokeWidth="5.5" strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={circ * (1 - (readyScore ?? 0) / 100)} />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
-              <span className="text-[19px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore}</span>
+              <span className="text-[19px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore ?? "—"}</span>
               <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--muted)] mt-0.5">ready</span>
             </div>
           </div>
           <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-[18px] font-bold truncate" style={{ color: "var(--indigo)" }}>Readiness · Good to train</div>
-              <div className="text-[14px] text-[var(--muted)] truncate">Sleep, HRV &amp; RHR drivers</div>
+              <div className="text-[18px] font-bold truncate" style={{ color: "var(--indigo)" }}>Readiness · {readyLabel}</div>
+              <div className="text-[13px] text-[var(--muted)] truncate">
+                {readiness ? `${readyCoverage}% data coverage · ${readiness.confidence} confidence` : "Sleep, HRV & RHR drivers"}
+              </div>
             </div>
             <span className="text-[14px] font-bold px-3 py-1 rounded-full fh-soft text-[var(--muted)] shrink-0">{readyOpen ? "▴" : "▾"}</span>
           </div>
@@ -417,9 +441,12 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
         <div className={`acc-wrap ${readyOpen ? "open" : ""}`} onClick={(e) => e.stopPropagation()}>
           <div className="acc-inner">
             <div className="pt-3 border-t space-y-2 text-[14px]" style={{ borderColor: "var(--border)" }}>
-              <div className="flex justify-between"><span className="text-[var(--muted)]">Sleep Efficiency (30%)</span><strong style={{ color: "var(--green)" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
-              <div className="flex justify-between"><span className="text-[var(--muted)]">Overnight HRV (30%)</span><strong style={{ color: "var(--teal)" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms} ms` : "—"}</strong></div>
-              <div className="flex justify-between"><span className="text-[var(--muted)]">Resting HR Stability (25%)</span><strong style={{ color: "var(--cyan)" }}>{vitals?.rhr_bpm != null ? `${vitals.rhr_bpm} bpm` : "—"}</strong></div>
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Sleep Efficiency (35%)</span><strong style={{ color: "var(--green)" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Overnight HRV (35%)</span><strong style={{ color: "var(--teal)" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms} ms` : "—"}</strong></div>
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Resting HR (20%)</span><strong style={{ color: "var(--cyan)" }}>{vitals?.rhr_bpm != null ? `${vitals.rhr_bpm} bpm` : "—"}</strong></div>
+              <div className="text-[11.5px] text-[var(--muted)] pt-1">
+                Model: <code>{readiness?.algorithm_version ?? "readiness-v2"}</code> · Wellness indicator only, not medical advice.
+              </div>
             </div>
           </div>
         </div>

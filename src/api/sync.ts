@@ -225,26 +225,43 @@ export async function runIncrementalSync(
     rowsUpserted += 1;
   }
 
-  // 2) Reconcile sleep, workouts, nutrition, hydration, vitals
+  // 2) Reconcile sleep, workouts, nutrition, hydration, vitals, heart-rate
   // Verified filters:
   // - sleep: sleep.interval.end_time (physical)
   // - exercise: exercise.interval.civil_start_time (civil date only!)
-  // - nutrition-log / hydration-log: no filter (newest first pageSize=100 avoids INVALID_DATA_POINT_FILTER_DATA_TYPE_MEMBER)
+  // - nutrition-log / hydration-log: no filter (newest first pageSize=100 + stopWhen cutoff)
+  const sleepMaxPages = Math.min(16, Math.max(3, Math.ceil((lookbackDays * 2.2) / 25)));
+  const exMaxPages = Math.min(16, Math.max(3, Math.ceil((lookbackDays * 2.5) / 25)));
+  const logMaxPages = Math.min(12, Math.max(2, Math.ceil(lookbackDays / 10)));
+  const vitalsMaxPages = Math.min(4, Math.max(1, Math.ceil(lookbackDays / 90)));
+  const hrLookbackDays = triggerType === "backfill" ? Math.min(7, lookbackDays) : Math.min(2, lookbackDays);
+  const hrStartIso = `${shiftDateYmd(istToday, -Math.max(1, hrLookbackDays) + 1)}T00:00:00.000Z`;
+
+  const stopBeforeStartDate = (dp: Record<string, unknown>, nestedKey: string): boolean => {
+    const obj = (dp[nestedKey] as Record<string, unknown>) || dp;
+    const interval = (obj.interval as Record<string, unknown>) || {};
+    const st = (obj.sampleTime as Record<string, unknown>) || {};
+    const rawTime = String(interval.startTime || interval.endTime || st.physicalTime || dp.updateTime || "");
+    if (!rawTime) return false;
+    const d = isoToIstDate(rawTime);
+    return d < startDate;
+  };
+
   const [sleepRes, exerciseRes, nutRes, hydRes, rhrRes, hrvRes, spo2Res, respRes, vo2Res, tempRes, wtRes, bfRes, hrRes] =
     await Promise.all([
-      fetchReconcilePaginated(accessToken, "sleep", `sleep.interval.end_time >= "${startIso}" AND sleep.interval.end_time < "${endIso}"`, 25, 2),
-      fetchReconcilePaginated(accessToken, "exercise", `exercise.interval.civil_start_time >= "${startDate}" AND exercise.interval.civil_start_time < "${endDateExclusive}"`, 25, 2),
-      fetchReconcilePaginated(accessToken, "nutrition-log", undefined, 100, 1),
-      fetchReconcilePaginated(accessToken, "hydration-log", undefined, 100, 1),
-      fetchReconcilePaginated(accessToken, "daily-resting-heart-rate", undefined, 30, 1),
-      fetchReconcilePaginated(accessToken, "daily-heart-rate-variability", undefined, 30, 1),
-      fetchReconcilePaginated(accessToken, "daily-oxygen-saturation", undefined, 30, 1),
-      fetchReconcilePaginated(accessToken, "daily-respiratory-rate", undefined, 30, 1),
-      fetchReconcilePaginated(accessToken, "daily-vo2-max", undefined, 15, 1),
-      fetchReconcilePaginated(accessToken, "daily-sleep-temperature-derivations", undefined, 15, 1),
-      fetchReconcilePaginated(accessToken, "weight", undefined, 20, 1),
-      fetchReconcilePaginated(accessToken, "body-fat", undefined, 20, 1),
-      fetchReconcilePaginated(accessToken, "heart-rate", `heart_rate.sample_time.physical_time >= "${shiftDateYmd(istToday, -1)}T00:00:00.000Z" AND heart_rate.sample_time.physical_time < "${endIso}"`, 1000, 2)
+      fetchReconcilePaginated(accessToken, "sleep", `sleep.interval.end_time >= "${startIso}" AND sleep.interval.end_time < "${endIso}"`, 25, sleepMaxPages),
+      fetchReconcilePaginated(accessToken, "exercise", `exercise.interval.civil_start_time >= "${startDate}" AND exercise.interval.civil_start_time < "${endDateExclusive}"`, 25, exMaxPages),
+      fetchReconcilePaginated(accessToken, "nutrition-log", undefined, 100, logMaxPages, (dp) => stopBeforeStartDate(dp, "nutritionLog")),
+      fetchReconcilePaginated(accessToken, "hydration-log", undefined, 100, logMaxPages, (dp) => stopBeforeStartDate(dp, "hydrationLog")),
+      fetchReconcilePaginated(accessToken, "daily-resting-heart-rate", undefined, 100, vitalsMaxPages),
+      fetchReconcilePaginated(accessToken, "daily-heart-rate-variability", undefined, 100, vitalsMaxPages),
+      fetchReconcilePaginated(accessToken, "daily-oxygen-saturation", undefined, 100, vitalsMaxPages),
+      fetchReconcilePaginated(accessToken, "daily-respiratory-rate", undefined, 100, vitalsMaxPages),
+      fetchReconcilePaginated(accessToken, "daily-vo2-max", undefined, 100, vitalsMaxPages),
+      fetchReconcilePaginated(accessToken, "daily-sleep-temperature-derivations", undefined, 100, vitalsMaxPages),
+      fetchReconcilePaginated(accessToken, "weight", undefined, 100, 3),
+      fetchReconcilePaginated(accessToken, "body-fat", undefined, 100, 3),
+      fetchReconcilePaginated(accessToken, "heart-rate", `heart_rate.sample_time.physical_time >= "${hrStartIso}" AND heart_rate.sample_time.physical_time < "${endIso}"`, 1000, 6)
     ]);
 
   // Persist 1-min intraday HR samples for V Profile & Workout Detail graphs (D1 has 5 GB headroom)
@@ -285,29 +302,59 @@ export async function runIncrementalSync(
     rowsUpserted += batch.length;
   }
 
-  // Log lightweight key shapes (zero personal values!) for quick remote debugging
+  // Log lightweight key shapes & truncation flags (zero personal values!) for quick remote debugging
   logJson("info", "sync_shapes", {
+    lookbackDays,
     stepsLen: stepsRes.rollupDataPoints.length,
+    stepsTrunc: stepsRes.truncated,
     distLen: distRes.rollupDataPoints.length,
     zoneLen: zoneMinRes.rollupDataPoints.length,
     activeBurnLen: activeBurnRes.rollupDataPoints.length,
     totalCalLen: totalCalRes.rollupDataPoints.length,
     sleepLen: sleepRes.dataPoints.length,
+    sleepTrunc: sleepRes.truncated,
     exerciseLen: exerciseRes.dataPoints.length,
+    exerciseTrunc: exerciseRes.truncated,
     nutLen: nutRes.dataPoints.length,
+    nutTrunc: nutRes.truncated,
     hydLen: hydRes.dataPoints.length,
+    hydTrunc: hydRes.truncated,
     rhrLen: rhrRes.dataPoints.length,
-    rhrKeys: rhrRes.dataPoints[0] ? Object.keys((rhrRes.dataPoints[0].dailyRestingHeartRate as Record<string, unknown>) || rhrRes.dataPoints[0]) : [],
     hrvLen: hrvRes.dataPoints.length,
-    hrvKeys: hrvRes.dataPoints[0] ? Object.keys((hrvRes.dataPoints[0].dailyHeartRateVariability as Record<string, unknown>) || hrvRes.dataPoints[0]) : [],
     spo2Len: spo2Res.dataPoints.length,
-    spo2Keys: spo2Res.dataPoints[0] ? Object.keys((spo2Res.dataPoints[0].dailyOxygenSaturation as Record<string, unknown>) || spo2Res.dataPoints[0]) : [],
     respLen: respRes.dataPoints.length,
-    vo2Len: vo2Res.dataPoints.length
+    vo2Len: vo2Res.dataPoints.length,
+    hrLen: hrRes.dataPoints.length,
+    hrTrunc: hrRes.truncated
   });
 
-  for (const r of [sleepRes, exerciseRes, nutRes, hydRes, rhrRes, hrvRes, spo2Res, respRes, vo2Res, tempRes, wtRes, bfRes]) {
+  const namedResults: Array<[string, { error?: { endpoint: string; status: number }; truncated: boolean }]> = [
+    ["sleep", sleepRes],
+    ["exercise", exerciseRes],
+    ["nutrition-log", nutRes],
+    ["hydration-log", hydRes],
+    ["daily-rhr", rhrRes],
+    ["daily-hrv", hrvRes],
+    ["daily-spo2", spo2Res],
+    ["daily-resp", respRes],
+    ["daily-vo2", vo2Res],
+    ["daily-temp", tempRes],
+    ["weight", wtRes],
+    ["body-fat", bfRes],
+    ["heart-rate", hrRes]
+  ];
+  for (const [label, r] of namedResults) {
     if (r.error) errors.push(`${r.error.endpoint} [${r.error.status}]`);
+    else if (r.truncated) errors.push(`${label} [truncated]`);
+  }
+  for (const [label, rr] of [
+    ["steps-rollup", stepsRes],
+    ["distance-rollup", distRes],
+    ["zone-rollup", zoneMinRes],
+    ["active-burn-rollup", activeBurnRes],
+    ["total-cal-rollup", totalCalRes]
+  ] as const) {
+    if (rr.truncated && rr.errors.length === 0) errors.push(`${label} [truncated]`);
   }
 
   // Sleep sessions (uses dataPointName + stagesSummary array!)
@@ -548,16 +595,32 @@ export async function runIncrementalSync(
 
   const status: SyncSummary["status"] = errors.length === 0 ? "ok" : rowsUpserted > 0 ? "partial" : "error";
   const finishedAt = new Date().toISOString();
-  await env.DB.prepare(
+  const stateStmt = env.DB.prepare(
     `INSERT INTO sync_state (metric_name, last_synced_date, last_success_at, notes)
-     VALUES ('all', ?, ?, ?)
+     VALUES (?, ?, ?, ?)
      ON CONFLICT(metric_name) DO UPDATE SET last_synced_date=excluded.last_synced_date, last_success_at=excluded.last_success_at, notes=excluded.notes`
-  ).bind(istToday, status === "error" ? null : finishedAt, errors.join(" | ").slice(0, 400) || "OK").run();
+  );
+  const metricStates: Array<[string, number, boolean]> = [
+    ["daily_activity", stepsRes.rollupDataPoints.length, stepsRes.truncated || distRes.truncated || activeBurnRes.truncated || totalCalRes.truncated],
+    ["sleep", sleepRes.dataPoints.length, sleepRes.truncated || Boolean(sleepRes.error)],
+    ["workouts", exerciseRes.dataPoints.length, exerciseRes.truncated || Boolean(exerciseRes.error)],
+    ["nutrition", nutRes.dataPoints.length, nutRes.truncated || Boolean(nutRes.error)],
+    ["hydration", hydRes.dataPoints.length, hydRes.truncated || Boolean(hydRes.error)],
+    ["vitals", rhrRes.dataPoints.length + hrvRes.dataPoints.length, rhrRes.truncated || hrvRes.truncated || spo2Res.truncated],
+    ["body_metrics", wtRes.dataPoints.length + bfRes.dataPoints.length, wtRes.truncated || bfRes.truncated],
+    ["heart_rate", hrRes.dataPoints.length, hrRes.truncated || Boolean(hrRes.error)]
+  ];
+  await env.DB.batch([
+    stateStmt.bind("all", istToday, status === "error" ? null : finishedAt, errors.join(" | ").slice(0, 400) || `OK (${lookbackDays}d)`),
+    ...metricStates.map(([name, cnt, trunc]) =>
+      stateStmt.bind(name, istToday, finishedAt, `${cnt} rows (${lookbackDays}d)${trunc ? " [truncated]" : ""}`)
+    )
+  ]);
 
   await env.DB.prepare(
     "INSERT INTO sync_runs (started_at, finished_at, trigger_type, status, rows_upserted, error_summary) VALUES (?, ?, ?, ?, ?, ?)"
   ).bind(startedAt, finishedAt, triggerType, status, rowsUpserted, errors.length ? errors.join(" | ").slice(0, 500) : null).run();
 
-  logJson(status === "error" ? "error" : "info", "sync_completed", { triggerType, status, rowsUpserted, errorCount: errors.length });
+  logJson(status === "error" ? "error" : "info", "sync_completed", { triggerType, status, lookbackDays, rowsUpserted, errorCount: errors.length });
   return { status, triggerType, rowsUpserted, errors, startedAt, finishedAt };
 }

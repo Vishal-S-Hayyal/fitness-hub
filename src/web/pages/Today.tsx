@@ -58,6 +58,16 @@ interface TodayPayload {
     resp_rate: number | null;
     skin_temp_delta: number | null;
   } | null;
+  readiness?: {
+    score: number | null;
+    label: string;
+    confidence: "high" | "medium" | "low";
+    data_coverage_pct: number;
+    algorithm_version: string;
+    components: Array<{ key: string; label: string; weight: number; value: number | null; unit: string; status: string }>;
+  };
+  freshness?: { lastSyncedAt: string | null; ageMinutes: number | null; stale: boolean };
+  missingness?: { activity: string; sleep: string; vitals: string; nutrition: string; hydration: string };
   meals: Array<{ id: string; meal_name: string; calories_kcal: number; protein_g: number; start_time: string }>;
   hydration: Array<{ id: string; volume_ml: number; start_time: string }>;
   workouts: Array<{ id: string; name: string; duration_min: number; active_kcal: number }>;
@@ -330,7 +340,8 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
   const arcLen = Math.PI * 46;
   const cutFrac = Math.max(0.08, Math.min(1, Math.abs(net) / 700));
 
-  const readyScore = data?.score?.custom_readiness_score ?? (data?.sleep ? Math.min(95, Math.round(data.sleep.efficiency_pct * 0.8)) : 76);
+  const readyScore = data?.readiness?.score ?? data?.score?.custom_readiness_score ?? null;
+  const readyLabel = data?.readiness?.label ?? (readyScore == null ? "Insufficient data" : "Open view");
   const fiberG = data?.score?.fiber_g ?? 0;
   const metScore = Math.max(40, Math.min(96, 68 + Math.min(14, Math.round(fiberG * 0.5)) + (data?.sleep && data.sleep.efficiency_pct >= 90 ? 8 : 0) + (data?.workouts?.length ? 6 : 0)));
 
@@ -465,12 +476,12 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
       <div className="fh-card rounded-3xl p-3 grid grid-cols-2 gap-2.5">
         <button onClick={() => onNavigate("/activity", "readiness")} className="fh-soft rounded-2xl p-3 flex items-center gap-2.5 text-left cursor-pointer border-0">
           <div className="relative flex items-center justify-center shrink-0">
-            <MiniRing val={readyScore} c1="#818cf8" c2="#34d399" gid="hb-ready" />
-            <span className="absolute text-[13px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore}</span>
+            <MiniRing val={readyScore ?? 0} c1="#818cf8" c2="#34d399" gid="hb-ready" />
+            <span className="absolute text-[13px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore ?? "—"}</span>
           </div>
           <div className="min-w-0">
             <div className="text-[13px] font-bold truncate">Readiness ›</div>
-            <div className="text-[11px] text-[var(--muted)] truncate">{data?.vitals?.hrv_ms ? `HRV ${data.vitals.hrv_ms} ms` : "Open view"}</div>
+            <div className="text-[11px] text-[var(--muted)] truncate">{data?.readiness ? `${readyLabel} · ${data.readiness.data_coverage_pct}%` : (data?.vitals?.hrv_ms ? `HRV ${data.vitals.hrv_ms} ms` : "Open view")}</div>
           </div>
         </button>
         <button onClick={() => onNavigate("/diet", "metabolic")} className="fh-soft rounded-2xl p-3 flex items-center gap-2.5 text-left cursor-pointer border-0">
