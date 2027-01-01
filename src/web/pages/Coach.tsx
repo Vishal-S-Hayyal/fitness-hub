@@ -183,6 +183,17 @@ function EditableDraftCard({
     }));
   };
 
+  const mealsList = edited.meals || [];
+  const totalKcal = mealsList.reduce((s, m) => s + (Number(m.caloriesKcal) || 0), 0);
+  const totalP = mealsList.reduce((s, m) => s + (Number(m.proteinGrams) || 0), 0);
+  const totalC = mealsList.reduce((s, m) => s + (Number(m.carbsGrams) || 0), 0);
+  const totalF = mealsList.reduce((s, m) => s + (Number(m.fatGrams) || 0), 0);
+  const totalFib = mealsList.reduce((s, m) => s + (Number(m.fiberGrams) || 0), 0);
+  const macroKcal = Math.max(1, totalP * 4 + totalC * 4 + totalF * 9);
+  const pPct = Math.round(((totalP * 4) / macroKcal) * 100);
+  const cPct = Math.round(((totalC * 4) / macroKcal) * 100);
+  const fPct = Math.max(0, 100 - pPct - cPct);
+
   return (
     <div className="rounded-2xl p-3.5 border border-[var(--teal)]/40 bg-[var(--surface)] space-y-3">
       <div className="flex items-center justify-between">
@@ -192,7 +203,43 @@ function EditableDraftCard({
         {!confirmed && <span className="text-[11.5px] text-[var(--muted)]">Tap values to adjust</span>}
       </div>
 
-      {(edited.meals || []).map((m, idx) => (
+      {mealsList.length > 0 && (
+        <div className="rounded-2xl p-3 border border-[var(--border)] bg-[var(--bg)] space-y-2.5">
+          <div className="flex items-baseline justify-between">
+            <div className="tabular">
+              <span className="text-[22px] font-extrabold leading-none">{Math.round(totalKcal).toLocaleString()}</span>
+              <span className="text-[12px] font-semibold text-[var(--muted)] ml-1">kcal total</span>
+            </div>
+            <span
+              className="text-[11.5px] font-bold px-2.5 py-0.5 rounded-full tabular"
+              style={{ background: "var(--teal-soft)", color: "var(--teal)" }}
+            >
+              {Math.round(totalFib)}g fiber
+            </span>
+          </div>
+          <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-[var(--surface-2)]">
+            {totalP > 0 && <div style={{ width: `${pPct}%`, background: "var(--teal)" }} />}
+            {totalC > 0 && <div style={{ width: `${cPct}%`, background: "var(--sky)" }} />}
+            {totalF > 0 && <div style={{ width: `${fPct}%`, background: "var(--orange)" }} />}
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center tabular">
+            <div className="fh-soft rounded-xl py-1.5 px-1">
+              <div className="text-[11px] font-bold" style={{ color: "var(--teal)" }}>Protein · {pPct}%</div>
+              <div className="text-[14px] font-extrabold">{Math.round(totalP)}g</div>
+            </div>
+            <div className="fh-soft rounded-xl py-1.5 px-1">
+              <div className="text-[11px] font-bold" style={{ color: "var(--sky)" }}>Carbs · {cPct}%</div>
+              <div className="text-[14px] font-extrabold">{Math.round(totalC)}g</div>
+            </div>
+            <div className="fh-soft rounded-xl py-1.5 px-1">
+              <div className="text-[11px] font-bold" style={{ color: "var(--orange)" }}>Fat · {fPct}%</div>
+              <div className="text-[14px] font-extrabold">{Math.round(totalF)}g</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mealsList.map((m, idx) => (
         <div key={`m-${idx}`} className="fh-soft rounded-xl p-2.5 space-y-2">
           <div className="flex items-center gap-2">
             <input
