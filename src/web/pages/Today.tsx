@@ -262,7 +262,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
   useEffect(() => {
     apiFetch<{ sessions: Array<{
       date: string; duration_min: number; deep_min: number; rem_min: number; light_min: number; awake_min: number; efficiency_pct: number; start_time: string; end_time: string;
-    }> }>("/api/sleep?days=14")
+    }> }>("/api/sleep?days=30")
       .then((res) => {
         const map = new Map<string, (typeof res.sessions)[number]>();
         for (const s of res.sessions || []) {

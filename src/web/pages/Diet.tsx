@@ -130,23 +130,23 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
         ))}
       </div>
 
-      {/* Calorie Cap Card with inline ‹ › */}
+      {/* Calorie Cap Card with inline ‹ › (30-day browse) */}
       <section className="fh-card rounded-3xl p-4 space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <div className="text-[11px] text-[var(--muted)] font-medium flex items-center gap-1">
+            <div className="text-[13px] text-[var(--muted)] font-medium flex items-center gap-1.5 mb-0.5">
               <span>Calorie Cap</span>
-              <span className="inline-flex items-center gap-0.5 tabular">
-                <button onClick={() => setDayOffset((d) => Math.min(14, d + 1))} className="w-4 h-4 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[11px] leading-none">‹</button>
-                <span>{dayOffset === 0 ? "Today" : selectedDate}</span>
-                <button onClick={() => setDayOffset((d) => Math.max(0, d - 1))} disabled={dayOffset === 0} className="w-4 h-4 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[11px] leading-none disabled:opacity-30">›</button>
+              <span className="inline-flex items-center gap-1 tabular">
+                <button onClick={() => setDayOffset((d) => Math.min(30, d + 1))} className="w-6 h-6 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[15px] leading-none" aria-label="Previous day">‹</button>
+                <span className="text-[12.5px]">{dayOffset === 0 ? "Today" : selectedDate}</span>
+                <button onClick={() => setDayOffset((d) => Math.max(0, d - 1))} disabled={dayOffset === 0} className="w-6 h-6 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[15px] leading-none disabled:opacity-30" aria-label="Next day">›</button>
               </span>
             </div>
-            <div className="text-2xl font-extrabold tabular leading-tight">
-              {kcalIn.toLocaleString()} <span className="text-xs font-medium text-[var(--muted)]">/ {kcalCap.toLocaleString()} kcal</span>
+            <div className="text-[28px] font-extrabold tabular leading-tight">
+              {kcalIn.toLocaleString()} <span className="text-[14px] font-medium text-[var(--muted)]">/ {kcalCap.toLocaleString()} kcal</span>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold tabular shrink-0" style={{ background: kcalIn > kcalCap ? "rgba(225,29,72,0.14)" : "var(--teal-soft)", color: kcalIn > kcalCap ? "var(--rose)" : "var(--teal)" }}>
+          <span className="px-3 py-1 rounded-full text-[12px] font-bold tabular shrink-0" style={{ background: kcalIn > kcalCap ? "rgba(225,29,72,0.14)" : "var(--teal-soft)", color: kcalIn > kcalCap ? "var(--rose)" : "var(--teal)" }}>
             {kcalIn > kcalCap ? `+${kcalIn - kcalCap} over` : `${kcalCap - kcalIn} left`}
           </span>
         </div>
