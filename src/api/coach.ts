@@ -298,7 +298,7 @@ export async function buildCoachContext(env: Env) {
       "SELECT metric_name, last_synced_date, last_success_at, notes FROM sync_state ORDER BY metric_name"
     ).all<{ metric_name: string; last_synced_date: string | null; last_success_at: string | null; notes: string | null }>(),
     hrPromise,
-    env.DB.prepare("SELECT role, content FROM chat_messages ORDER BY id DESC LIMIT 14").all<{ role: string; content: string }>(),
+    env.DB.prepare("SELECT role, content FROM chat_messages ORDER BY id DESC LIMIT 40").all<{ role: string; content: string }>(),
     readCoachMemory(env)
   ]);
 
@@ -469,7 +469,8 @@ export async function askCoach(
   env: Env,
   userMessage: string,
   imageBase64?: string,
-  imageMimeType = "image/jpeg"
+  imageMimeType = "image/jpeg",
+  preferredModel?: string
 ): Promise<CoachResponse> {
   const ctx = await buildCoachContext(env);
   const {
@@ -664,7 +665,8 @@ SMART LOGGING & CAUTIOUS DELETE RULES:
 3. If the user explicitly asks to delete a specific named meal that is NOT a duplicate, be cautious: confirm its exact name and calories in your reply and emit a single delete_meals draft with its exact id.
 4. Before emitting a "logs" draft for meals, check TODAY'S LOGGED MEALS: if a very similar meal (same name + similar calories) is ALREADY logged today, do NOT silently draft a duplicate — point out it's already logged and ask if they had a second serving.
 5. Never tell the user you cannot delete 3rd-party meals (deleted 3rd-party entries are tombstoned locally and never re-imported by sync).
-6. Only include "memoryUpdate" when something durable changed (preference, ongoing plan, open thread, or key decision); otherwise set "memoryUpdate": null.`;
+6. Only include "memoryUpdate" when something durable changed (preference, ongoing plan, open thread, or key decision); otherwise set "memoryUpdate": null.
+7. Set "mealType" accurately from the user's words OR current IST time (05:00–10:59 BREAKFAST, 11:00–15:29 LUNCH, 15:30–18:59 SNACK, 19:00–23:59 DINNER; light items like pakora/chai/chips/biscuits/shake/nuts are always SNACK). NEVER default everything to LUNCH.`;
 
   let reply = "";
   let draft: CoachDraft | null = null;
@@ -698,12 +700,18 @@ SMART LOGGING & CAUTIOUS DELETE RULES:
       `- **14d Baselines:** ${baselines.steps_14d_avg ?? "—"} steps · ${baselines.sleep_min_14d_avg ? `${(baselines.sleep_min_14d_avg / 60).toFixed(1)}h` : "—"} sleep · ${baselines.hrv_14d_avg ?? "—"} ms HRV · ${recentWorkouts.length} workouts\n\n` +
       `Add \`GEMINI_API_KEY\` as an encrypted Secret in **Cloudflare Worker Settings** to enable live Gemini reasoning, meal photo parsing, and 1-tap logging drafts.`;
   } else {
-    // Always run the strongest available free-tier model FIRST.
+    // Honor explicit user model picker selection first, then fall back cleanly.
     // Ignore deprecated 2.5 aliases left in Cloudflare Dashboard vars so they never silently
     // downgrade requests to 3.5 Flash-Lite ahead of gemini-helium.
+    const allowedModels = new Set(["gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"]);
+    const userChoice = (preferredModel || "").trim();
     const configured = (env.GEMINI_MODEL || "").trim();
     const isDeprecatedAlias = /^gemini-2\.5-(flash|pro)$/i.test(configured);
-    const primaryModel = configured && !isDeprecatedAlias ? configured : "gemini-helium";
+    const primaryModel = userChoice && allowedModels.has(userChoice)
+      ? userChoice
+      : configured && !isDeprecatedAlias
+      ? configured
+      : "gemini-helium";
     const modelChain = Array.from(
       new Set([primaryModel, "gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"])
     );
@@ -897,6 +905,40 @@ SMART LOGGING & CAUTIOUS DELETE RULES:
       draft = { ...draft, deleteMeals: filtered };
     }
   } else if (draft && draft.type === "logs" && (draft.meals || []).length > 0) {
+    // Deterministic mealType guard: never let Gemini blindly dump everything into LUNCH
+    const userLower = userMessage.toLowerCase();
+    const istMin = ist.hour * 60 + ist.minute;
+    const inferredSlotByTime: "BREAKFAST" | "LUNCH" | "SNACK" | "DINNER" =
+      istMin >= 5 * 60 && istMin < 11 * 60
+        ? "BREAKFAST"
+        : istMin >= 11 * 60 && istMin < 15 * 60 + 30
+        ? "LUNCH"
+        : istMin >= 15 * 60 + 30 && istMin < 19 * 60
+        ? "SNACK"
+        : "DINNER";
+    const explicitSlot =
+      /\bbreakfast\b/.test(userLower)
+        ? "BREAKFAST"
+        : /\blunch\b/.test(userLower)
+        ? "LUNCH"
+        : /\bdinner\b/.test(userLower)
+        ? "DINNER"
+        : /\bsnack\b/.test(userLower)
+        ? "SNACK"
+        : null;
+    const snackItemRe = /(pakora|pakoda|bhajiya|samosa|chaat|biscuit|cookie|namkeen|chips|chai|coffee|shake|fruit|bar|nuts|makhana|protein bar|banana|apple|dates)/i;
+    draft = {
+      ...draft,
+      meals: (draft.meals || []).map((m) => {
+        if (explicitSlot) return { ...m, mealType: explicitSlot };
+        if (snackItemRe.test(m.mealName)) return { ...m, mealType: "SNACK" };
+        if (m.mealType === "LUNCH" && inferredSlotByTime !== "LUNCH") {
+          return { ...m, mealType: inferredSlotByTime };
+        }
+        return m;
+      })
+    };
+
     const explicitlySecondServing = /\b(second|2nd|another|extra|repeat|again|twice|more|additional)\b/i.test(userMessage);
     if (!explicitlySecondServing) {
       const dupHits: Array<{ candName: string; candKcal: number; existingName: string; existingKcal: number }> = [];

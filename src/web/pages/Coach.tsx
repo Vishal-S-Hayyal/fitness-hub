@@ -428,7 +428,18 @@ function EditableDraftCard({
               onChange={(e) => updateMeal(idx, { mealName: e.target.value })}
               className="flex-1 min-w-0 bg-transparent text-[13.5px] font-semibold focus:outline-none border-b border-[var(--border)] pb-0.5"
             />
-            <span className="text-[11.5px] font-bold text-[var(--muted)] shrink-0">{m.mealType}</span>
+            <select
+              disabled={confirmed}
+              value={m.mealType}
+              onChange={(e) => updateMeal(idx, { mealType: e.target.value as DraftMeal["mealType"] })}
+              className="px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[11px] font-bold text-[var(--teal)] shrink-0 cursor-pointer focus:outline-none focus:border-[var(--teal)]"
+              aria-label="Meal slot"
+            >
+              <option value="BREAKFAST">BREAKFAST</option>
+              <option value="LUNCH">LUNCH</option>
+              <option value="DINNER">DINNER</option>
+              <option value="SNACK">SNACK</option>
+            </select>
           </div>
           <div className="grid grid-cols-5 gap-1.5 text-center">
             {([
@@ -583,6 +594,10 @@ export default function CoachPage({
   const [sending, setSending] = useState(false);
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const [dupWarnById, setDupWarnById] = useState<Record<number, string>>({});
+  const [selectedModel, setSelectedModel] = useState<string>(() => {
+    try { return localStorage.getItem("fh_coach_model") || ""; } catch { return ""; }
+  });
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [img, setImg] = useState<{ base64: string; mimeType: string; name: string; dataUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
@@ -924,7 +939,8 @@ export default function CoachPage({
         body: JSON.stringify({
           message: text,
           imageBase64: currentImg?.base64,
-          imageMimeType: currentImg?.mimeType
+          imageMimeType: currentImg?.mimeType,
+          model: selectedModel || undefined
         })
       });
       localStorage.removeItem(PENDING_KEY);
@@ -1191,7 +1207,7 @@ export default function CoachPage({
           />
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 relative">
               <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
               <button
                 type="button"
@@ -1203,6 +1219,63 @@ export default function CoachPage({
               >
                 <Plus className="w-5 h-5" />
               </button>
+
+              {(() => {
+                const models = [
+                  { id: "", label: "Auto", desc: "Best available + fallback" },
+                  { id: "gemini-helium", label: "Helium", desc: "Strongest reasoning" },
+                  { id: "gemini-3.8-flash", label: "3.8 Flash", desc: "Balanced & fast" },
+                  { id: "gemini-3.5-flash-lite", label: "3.5 Lite", desc: "Ultra fast" }
+                ];
+                const cur = models.find((x) => x.id === selectedModel) || models[0];
+                return (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setModelMenuOpen((v) => !v)}
+                      className="h-8 px-2.5 rounded-full bg-[var(--surface-2)]/80 hover:bg-[var(--surface-2)] text-[var(--text)] text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer border border-[var(--border)]"
+                      aria-label="Choose AI model"
+                    >
+                      <span>{cur.label}</span>
+                      <ChevronUp className={`w-3.5 h-3.5 text-[var(--muted)] transition-transform ${modelMenuOpen ? "" : "rotate-180"}`} />
+                    </button>
+                    {modelMenuOpen && (
+                      <div
+                        className="absolute bottom-10 left-0 w-48 rounded-2xl border border-[var(--border)] shadow-2xl p-1.5 z-40 space-y-0.5"
+                        style={{ background: "var(--card)" }}
+                      >
+                        {models.map((opt) => {
+                          const active = opt.id === selectedModel;
+                          return (
+                            <button
+                              key={opt.id || "auto"}
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                setSelectedModel(opt.id);
+                                try { localStorage.setItem("fh_coach_model", opt.id); } catch {}
+                                setModelMenuOpen(false);
+                              }}
+                              className="w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 cursor-pointer border-0 transition-colors"
+                              style={{
+                                background: active ? "var(--teal-soft)" : "transparent",
+                                color: active ? "var(--teal)" : "var(--text)"
+                              }}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[12.5px] font-bold leading-tight">{opt.label}</div>
+                                <div className="text-[10.5px] text-[var(--muted)] truncate">{opt.desc}</div>
+                              </div>
+                              {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="flex items-center gap-1.5">

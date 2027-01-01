@@ -589,7 +589,8 @@ app.post("/api/coach/chat", async (c) => {
   const body = z.object({
     message: z.string().min(1).max(2000),
     imageBase64: z.string().max(4_000_000).optional(),
-    imageMimeType: z.string().optional()
+    imageMimeType: z.string().optional(),
+    model: z.string().max(80).optional()
   }).safeParse(await c.req.json());
   if (!body.success) return c.json({ error: body.error.flatten() }, 400);
 
@@ -604,7 +605,7 @@ app.post("/api/coach/chat", async (c) => {
     }
   }
 
-  const job = askCoach(c.env, body.data.message, body.data.imageBase64, body.data.imageMimeType);
+  const job = askCoach(c.env, body.data.message, body.data.imageBase64, body.data.imageMimeType, body.data.model);
   // Ensure the Worker completes the Gemini call and writes the reply to D1
   // even if the user switches tabs, locks their phone, or drops the connection.
   c.executionCtx?.waitUntil(job.catch(() => {}));

@@ -1747,12 +1747,16 @@ export default function MetricDetailView({
               {breakdownRows.length === 0 ? (
                 <div className="fh-card rounded-3xl px-4 py-5 text-center text-[13px] text-[var(--muted)]">No historical records yet.</div>
               ) : (() => {
+                const isCap = meta.goalMode === "cap";
                 const vals = breakdownRows.map((x) => x[1]);
-                const bestVal = Math.max(...vals);
+                const maxVal = Math.max(...vals);
+                const minVal = Math.min(...vals);
                 const avgVal = vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length);
-                const hitCount = goal > 0 ? vals.filter((v) => v >= goal).length : 0;
+                const hitCount = goal > 0
+                  ? vals.filter((v) => (isCap ? v > 0 && v <= goal : v >= goal)).length
+                  : 0;
                 const hitRate = goal > 0 ? Math.round((hitCount / Math.max(1, vals.length)) * 100) : null;
-                const rowMax = Math.max(goal > 0 ? goal : 1, bestVal, 1);
+                const rowMax = Math.max(goal > 0 ? goal : 1, maxVal, 1);
 
                 // Build last 7 calendar days spark-dot strip
                 const valueMap = new Map(breakdownRows);
@@ -1762,7 +1766,7 @@ export default function MetricDetailView({
                   const val = valueMap.get(d) ?? 0;
                   const dt = new Date(`${d}T00:00:00Z`);
                   const dayLetter = dt.toLocaleDateString("en-IN", { weekday: "narrow", timeZone: "UTC" });
-                  const met = goal > 0 && val >= goal;
+                  const met = goal > 0 && val > 0 && (isCap ? val <= goal : val >= goal);
                   return { d, val, dayLetter, met };
                 });
 
@@ -1773,12 +1777,14 @@ export default function MetricDetailView({
 
                 return (
                   <>
-                    {/* 3-Chip Summary Strip (Best · Avg · Hit rate) */}
+                    {/* 3-Chip Summary Strip (Best/Lowest · Avg · Hit rate) */}
                     <div className="grid grid-cols-3 gap-2">
                       <div className="fh-card rounded-2xl px-3 py-2.5 text-center">
-                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">Best</div>
+                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                          {isCap ? "Lowest" : "Best"}
+                        </div>
                         <div className="text-[16px] font-extrabold tabular mt-0.5" style={{ color: meta.accent }}>
-                          {meta.fmt(bestVal)}
+                          {meta.fmt(isCap ? minVal : maxVal)}
                         </div>
                       </div>
                       <div className="fh-card rounded-2xl px-3 py-2.5 text-center">
@@ -1789,7 +1795,7 @@ export default function MetricDetailView({
                       </div>
                       <div className="fh-card rounded-2xl px-3 py-2.5 text-center">
                         <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                          {hitRate !== null ? "Hit rate" : "Days"}
+                          {hitRate !== null ? (isCap ? "Under cap" : "Hit rate") : "Days"}
                         </div>
                         <div className="text-[16px] font-extrabold tabular mt-0.5" style={{ color: hitRate !== null && hitRate >= 60 ? meta.accent : meta.missColor }}>
                           {hitRate !== null ? `${hitRate}%` : vals.length}
@@ -1837,9 +1843,12 @@ export default function MetricDetailView({
                     <div className="fh-card rounded-3xl overflow-hidden divide-y" style={{ borderColor: "var(--border)" }}>
                       {breakdownRows.map(([d, v]) => {
                         const rowPct = Math.min(100, Math.max(5, Math.round((v / rowMax) * 100)));
-                        const met = goal > 0 && v >= goal;
+                        const met = goal > 0 && v > 0 && (isCap ? v <= goal : v >= goal);
                         const deltaPct = avgVal > 0 ? Math.round(((v - avgVal) / avgVal) * 100) : 0;
-                        const isBest = v === bestVal && breakdownRows.length > 1;
+                        const deltaGood = isCap ? deltaPct <= 0 : deltaPct >= 0;
+                        const isTop = isCap
+                          ? v === minVal && breakdownRows.length > 1
+                          : v === maxVal && breakdownRows.length > 1;
                         return (
                           <button
                             key={d}
@@ -1869,22 +1878,22 @@ export default function MetricDetailView({
                             <div className="min-w-0 flex-1 space-y-1.5">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className="text-[13.5px] font-bold text-[var(--text)]">{fmtDayLabel(d)}</span>
-                                {isBest && (
+                                {isTop && (
                                   <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: `${meta.accent}24`, color: meta.accent }}>
-                                    Peak
+                                    {isCap ? "Lowest" : "Peak"}
                                   </span>
                                 )}
                                 {met && (
                                   <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: `${meta.accent}26`, color: meta.accent }}>
-                                    Goal ✓
+                                    {isCap ? "Under cap ✓" : "Goal ✓"}
                                   </span>
                                 )}
                                 {avgVal > 0 && breakdownRows.length > 1 && (
                                   <span
                                     className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full tabular"
                                     style={{
-                                      background: deltaPct >= 0 ? `${meta.accent}1f` : `${meta.missColor}1f`,
-                                      color: deltaPct >= 0 ? meta.accent : meta.missColor
+                                      background: deltaGood ? `${meta.accent}1f` : `${meta.missColor}1f`,
+                                      color: deltaGood ? meta.accent : meta.missColor
                                     }}
                                   >
                                     {deltaPct >= 0 ? "+" : ""}{deltaPct}%
