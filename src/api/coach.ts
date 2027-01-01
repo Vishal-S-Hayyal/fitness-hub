@@ -1017,94 +1017,11 @@ TOOLS:
     }
   }
 
-  // Deterministic server-side safety guard on AI drafts (prevents hallucinated/duplicate deletes AND duplicate meal logs)
+  // Minimal safety check: only keep delete_meals IDs that actually exist in today's logs
   if (draft && draft.type === "delete_meals") {
     const validIds = new Set(todayMeals.map((m) => m.id));
     const filtered = (draft.deleteMeals || []).filter((dm) => dm.id && validIds.has(dm.id));
-    const asksForDuplicate = /\b(dup|duplicate|duplicates|twice|extra|double)\b/i.test(userMessage);
-    if (asksForDuplicate && duplicateGroups.length === 0) {
-      draft = null;
-      reply = todayMeals.length
-        ? `No duplicate meals are logged today — I didn't create a delete button so your originals stay safe.\n\n**Currently saved (${todayMeals.length}):**\n` +
-          todayMeals.map((m) => `- ${m.meal_name} (${m.calories_kcal} kcal)`).join("\n")
-        : "No meals are logged today, and there are no duplicates to remove.";
-    } else if (filtered.length === 0) {
-      draft = null;
-      reply = "That meal is already deleted (or isn't in today's logs), so I skipped creating a delete button.";
-    } else {
-      draft = { ...draft, deleteMeals: filtered };
-    }
-  } else if (draft && draft.type === "logs" && (draft.meals || []).length > 0) {
-    // Deterministic mealType guard: never let Gemini blindly dump everything into LUNCH
-    const userLower = userMessage.toLowerCase();
-    const istMin = ist.hour * 60 + ist.minute;
-    const inferredSlotByTime: "BREAKFAST" | "LUNCH" | "SNACK" | "DINNER" =
-      istMin >= 5 * 60 && istMin < 11 * 60
-        ? "BREAKFAST"
-        : istMin >= 11 * 60 && istMin < 15 * 60 + 30
-        ? "LUNCH"
-        : istMin >= 15 * 60 + 30 && istMin < 19 * 60
-        ? "SNACK"
-        : "DINNER";
-    const explicitSlot =
-      /\bbreakfast\b/.test(userLower)
-        ? "BREAKFAST"
-        : /\blunch\b/.test(userLower)
-        ? "LUNCH"
-        : /\bdinner\b/.test(userLower)
-        ? "DINNER"
-        : /\bsnack\b/.test(userLower)
-        ? "SNACK"
-        : null;
-    const snackItemRe = /(pakora|pakoda|bhajiya|samosa|chaat|biscuit|cookie|namkeen|chips|chai|coffee|shake|fruit|bar|nuts|makhana|protein bar|banana|apple|dates)/i;
-    draft = {
-      ...draft,
-      meals: (draft.meals || []).map((m) => {
-        if (explicitSlot) return { ...m, mealType: explicitSlot };
-        if (snackItemRe.test(m.mealName)) return { ...m, mealType: "SNACK" };
-        if (m.mealType === "LUNCH" && inferredSlotByTime !== "LUNCH") {
-          return { ...m, mealType: inferredSlotByTime };
-        }
-        return m;
-      })
-    };
-
-    const explicitlySecondServing = /\b(second|2nd|another|extra|repeat|again|twice|more|additional)\b/i.test(userMessage);
-    if (!explicitlySecondServing) {
-      const dupHits: Array<{ candName: string; candKcal: number; existingName: string; existingKcal: number }> = [];
-      const nonDupMeals = (draft.meals || []).filter((m) => {
-        const hit = findDuplicateMealMatch(
-          { mealName: m.mealName, caloriesKcal: m.caloriesKcal },
-          todayMeals
-        );
-        if (hit) {
-          dupHits.push({
-            candName: m.mealName,
-            candKcal: Math.round(m.caloriesKcal),
-            existingName: hit.meal_name,
-            existingKcal: Math.round(hit.calories_kcal)
-          });
-          return false;
-        }
-        return true;
-      });
-      if (dupHits.length > 0) {
-        const hasOtherWrites =
-          nonDupMeals.length > 0 ||
-          (draft.hydration || []).length > 0 ||
-          (draft.workouts || []).length > 0;
-        const dupLines = dupHits
-          .map((d) => `- **${d.existingName}** (${d.existingKcal} kcal) is already logged today (matched "${d.candName}", ${d.candKcal} kcal)`)
-          .join("\n");
-        if (!hasOtherWrites) {
-          draft = null;
-          reply = `Skipped creating an approval card so you don't double-log:\n\n${dupLines}\n\nIf you genuinely had a **2nd serving**, just say *"log a 2nd serving"*.`;
-        } else {
-          draft = { ...draft, meals: nonDupMeals };
-          reply = `${reply}\n\n**Skipped duplicate (already logged today):**\n${dupLines}`;
-        }
-      }
-    }
+    draft = filtered.length > 0 ? { ...draft, deleteMeals: filtered } : null;
   }
 
   // One Active Card Rule: supersede any older unconfirmed drafts when creating a new draft
