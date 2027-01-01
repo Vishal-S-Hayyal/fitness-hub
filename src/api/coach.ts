@@ -480,9 +480,12 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
       `- **14d Baselines:** ${baselines.steps_14d_avg ?? "—"} steps · ${baselines.sleep_min_14d_avg ? `${(baselines.sleep_min_14d_avg / 60).toFixed(1)}h` : "—"} sleep · ${baselines.hrv_14d_avg ?? "—"} ms HRV · ${recentWorkouts.length} workouts\n\n` +
       `Add \`GEMINI_API_KEY\` as an encrypted Secret in **Cloudflare Worker Settings** to enable live Gemini reasoning, meal photo parsing, and 1-tap logging drafts.`;
   } else {
-    // Automatic fallback chain: if primary hits quota (429), overload (503), or deprecation/404,
-    // transparently retry the next free-tier model without manual Cloudflare changes.
-    const primaryModel = (env.GEMINI_MODEL || "gemini-helium").trim();
+    // Always run the strongest available free-tier model FIRST.
+    // Ignore deprecated 2.5 aliases left in Cloudflare Dashboard vars so they never silently
+    // downgrade requests to 3.5 Flash-Lite ahead of gemini-helium.
+    const configured = (env.GEMINI_MODEL || "").trim();
+    const isDeprecatedAlias = /^gemini-2\.5-(flash|pro)$/i.test(configured);
+    const primaryModel = configured && !isDeprecatedAlias ? configured : "gemini-helium";
     const modelChain = Array.from(
       new Set([primaryModel, "gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"])
     );
@@ -500,10 +503,10 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
     let lastStatus = 0;
     let succeeded = false;
 
-    for (let i = 0; i < modelChain.length; i++) {
-      const candidate = modelChain[i];
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
-      const resp = await fetch(url, {
+    const apiKey = env.GEMINI_API_KEY;
+    const callModel = (modelName: string) => {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      return fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -515,6 +518,24 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
           }
         })
       });
+    };
+
+    for (let i = 0; i < modelChain.length; i++) {
+      const candidate = modelChain[i];
+      let resp = await callModel(candidate);
+      let errTxt = "";
+
+      if (!resp.ok && (resp.status === 429 || resp.status === 503)) {
+        errTxt = await resp.text();
+        const isDailyCap = /PerDay|daily|RPD|day/i.test(errTxt) && !/PerMinute|RPM/i.test(errTxt);
+        // Only fall back immediately if the model's daily cap is exhausted.
+        // For short per-minute bursts or 503 blips, retry the same superior model once first.
+        if (!isDailyCap) {
+          await new Promise((r) => setTimeout(r, 1500));
+          resp = await callModel(candidate);
+          errTxt = "";
+        }
+      }
 
       if (resp.ok) {
         const json = (await resp.json()) as {
@@ -539,7 +560,7 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
       }
 
       lastStatus = resp.status;
-      const errTxt = await resp.text();
+      if (!errTxt) errTxt = await resp.text();
       const shouldFallback = resp.status === 429 || resp.status === 503 || resp.status === 404 || resp.status >= 500;
       logJson(shouldFallback && i < modelChain.length - 1 ? "warn" : "error", "gemini_coach_error", {
         model: candidate,
