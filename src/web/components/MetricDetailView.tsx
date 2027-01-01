@@ -16,7 +16,7 @@ import {
   Zap
 } from "lucide-react";
 import { apiFetch, fmtHoursMin } from "../lib/api";
-import MetricBarChart, {
+import {
   type ChartBar,
   type ChartRange,
   addDaysYmd,
@@ -432,6 +432,261 @@ function HourlyHydrationChart({ logs, accent }: { logs: HydrationLogRow[]; accen
   );
 }
 
+/** Hourly Active Zone Minutes breakdown (12am–11pm IST) from 1-min HR samples */
+function HourlyZoneChart({
+  samples,
+  zones
+}: {
+  samples: HrSample[];
+  zones: { below: number; fatBurn: number; cardio: number; peak: number };
+}) {
+  const buckets = Array.from({ length: 24 }, () => ({ fatBurn: 0, cardio: 0, peak: 0 }));
+  for (const s of samples) {
+    const ms = Date.parse(s.ts);
+    if (Number.isNaN(ms)) continue;
+    const hr = new Date(ms + 5.5 * 3600_000).getUTCHours();
+    if (hr < 0 || hr >= 24) continue;
+    if (s.bpm >= 158) buckets[hr].peak += 2;
+    else if (s.bpm >= 134) buckets[hr].cardio += 2;
+    else if (s.bpm >= 108) buckets[hr].fatBurn += 1;
+  }
+  const totals = buckets.map((b) => b.fatBurn + b.cardio + b.peak);
+  const maxVal = Math.max(10, ...totals);
+  const ticks = [maxVal, Math.round((maxVal * 2) / 3), Math.round(maxVal / 3), 0];
+  const zoneTotalMin = Math.max(1, zones.fatBurn + zones.cardio * 2 + zones.peak * 2);
+
+  const zoneCards = [
+    { label: "Fat burn", mult: "1×", mins: zones.fatBurn, pts: zones.fatBurn, color: "#38bdf8" },
+    { label: "Cardio", mult: "2×", mins: zones.cardio, pts: zones.cardio * 2, color: "#fbbf24" },
+    { label: "Peak", mult: "2×", mins: zones.peak, pts: zones.peak * 2, color: "#fb7185" }
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-2 items-stretch">
+        <div className="flex-1 space-y-1.5">
+          <div className="h-44 flex items-end gap-[3px]">
+            {buckets.map((b, hr) => {
+              const tot = b.fatBurn + b.cardio + b.peak;
+              const hPct = tot > 0 ? Math.max(10, Math.round((tot / maxVal) * 100)) : 0;
+              const dominant = b.peak > 0 ? "#fb7185" : b.cardio > 0 ? "#fbbf24" : "#38bdf8";
+              return (
+                <div key={hr} className="flex-1 h-full flex items-end" title={`${hr}:00 — ${tot} zone min`}>
+                  {tot > 0 && (
+                    <div
+                      className="w-full rounded-full"
+                      style={{
+                        height: `${hPct}%`,
+                        background: `linear-gradient(180deg, ${dominant}, #0284c7)`
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex justify-between text-[10.5px] text-[var(--muted)] tabular px-0.5">
+            <span>12am</span>
+            <span>4am</span>
+            <span>8am</span>
+            <span>12pm</span>
+            <span>4pm</span>
+            <span>8pm</span>
+            <span>11pm</span>
+          </div>
+        </div>
+        <div className="flex flex-col justify-between pb-5 text-[10.5px] text-[var(--muted)] tabular text-right shrink-0">
+          {ticks.map((t, i) => <span key={i}>{t}m</span>)}
+        </div>
+      </div>
+
+      {/* Colored Zone Breakdown Pills */}
+      <div className="pt-2 border-t border-[var(--border)] space-y-2.5">
+        <div className="text-[12.5px] font-bold">Zone breakdown (from 1-min HR)</div>
+        {zoneCards.map((z) => {
+          const pct = Math.min(100, Math.round((z.pts / zoneTotalMin) * 100));
+          return (
+            <div key={z.label} className="space-y-1">
+              <div className="flex items-center justify-between text-[12.5px] tabular">
+                <span className="font-semibold flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ background: z.color }} />
+                  {z.label} <span className="text-[11px] text-[var(--muted)] font-normal">({z.mult})</span>
+                </span>
+                <span>
+                  <strong style={{ color: z.color }}>{z.pts} AZM</strong>
+                  <span className="text-[11px] text-[var(--muted)]"> · {z.mins}m</span>
+                </span>
+              </div>
+              <div className="h-2 rounded-full fh-soft overflow-hidden">
+                <div className="h-full rounded-full" style={{ width: `${z.pts > 0 ? Math.max(4, pct) : 0}%`, background: z.color }} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Sleek Google Health-style thin capsule vertical bar chart with goal line & legend */
+function CapsuleBarChart({
+  bars,
+  goal,
+  yMax,
+  accent,
+  formatY,
+  goalLabel,
+  onSelectBar,
+  onSwipePrev,
+  onSwipeNext
+}: {
+  bars: ChartBar[];
+  goal: number;
+  yMax: number;
+  accent: string;
+  formatY: (v: number) => string;
+  goalLabel?: string;
+  onSelectBar?: (b: ChartBar) => void;
+  onSwipePrev?: () => void;
+  onSwipeNext?: () => void;
+}) {
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const touchXRef = React.useRef<number | null>(null);
+  const safeMax = Math.max(yMax, goal > 0 ? goal * 1.15 : 1, 1);
+  const goalPct = goal > 0 ? Math.min(92, Math.max(6, Math.round((goal / safeMax) * 100))) : 0;
+  const ticks = [safeMax, safeMax * 0.66, safeMax * 0.33, 0];
+  const activeBar = bars.find((b) => b.key === activeKey) || bars.find((b) => b.isSelected);
+
+  return (
+    <div
+      className="space-y-2.5 select-none"
+      onTouchStart={(e) => { touchXRef.current = e.touches[0].clientX; }}
+      onTouchEnd={(e) => {
+        if (touchXRef.current == null) return;
+        const dx = e.changedTouches[0].clientX - touchXRef.current;
+        touchXRef.current = null;
+        if (Math.abs(dx) < 42) return;
+        if (dx > 0) onSwipePrev?.();
+        else onSwipeNext?.();
+      }}
+    >
+      {activeBar && (
+        <div className="flex items-center justify-between px-1 text-[11.5px] tabular">
+          <span className="font-semibold text-[var(--muted)]">{activeBar.label}</span>
+          {activeBar.metGoal && (
+            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold" style={{ background: "rgba(74,222,128,0.16)", color: "#4ade80" }}>
+              Goal met ✓
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="flex gap-2 items-stretch">
+        <div className="flex-1 space-y-1.5">
+          <div className="relative h-48 flex items-end justify-between gap-[4px] pt-2">
+            {/* Soft ambient tinted backdrop behind goal region */}
+            {goal > 0 && (
+              <div
+                className="absolute left-0 right-0 top-0 pointer-events-none rounded-xl"
+                style={{
+                  bottom: `${goalPct}%`,
+                  background: `linear-gradient(180deg, ${accent}14 0%, transparent 100%)`
+                }}
+              />
+            )}
+            {/* Dotted horizontal goal threshold */}
+            {goal > 0 && (
+              <div
+                className="absolute left-0 right-0 border-t border-dashed pointer-events-none flex justify-end"
+                style={{ bottom: `${goalPct}%`, borderColor: `${accent}88` }}
+              >
+                {goalLabel && (
+                  <span
+                    className="-mt-4 text-[10px] font-bold px-1.5 py-0.2 rounded-full tabular"
+                    style={{ background: "var(--surface)", color: accent }}
+                  >
+                    {goalLabel}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {bars.map((b) => {
+              const hasData = b.value > 0;
+              const hPct = hasData ? Math.max(8, Math.round((b.value / safeMax) * 100)) : 4;
+              const isSel = b.key === activeKey || (!activeKey && b.isSelected);
+              return (
+                <button
+                  key={b.key}
+                  type="button"
+                  onClick={() => {
+                    setActiveKey(b.key);
+                    onSelectBar?.(b);
+                  }}
+                  className="flex-1 h-full flex items-end justify-center bg-transparent border-0 p-0 cursor-pointer group"
+                  title={b.label}
+                >
+                  <div
+                    className="w-full max-w-[14px] rounded-full transition-all duration-300"
+                    style={{
+                      height: `${hPct}%`,
+                      background: !hasData
+                        ? "var(--surface-2)"
+                        : b.metGoal
+                        ? `linear-gradient(180deg, ${accent}, ${accent}cc)`
+                        : `${accent}55`,
+                      boxShadow: isSel && hasData ? `0 0 0 2px ${accent}66` : undefined,
+                      opacity: hasData ? (isSel ? 1 : 0.88) : 0.55
+                    }}
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* X-axis labels */}
+          <div className="flex justify-between items-center text-[10.5px] text-[var(--muted)] tabular">
+            {bars.map((b, i) => (
+              <span
+                key={`xl-${i}`}
+                className="flex-1 text-center truncate"
+                style={{
+                  color: b.isSelected ? "var(--text)" : "var(--muted)",
+                  fontWeight: b.isSelected ? 700 : 500
+                }}
+              >
+                {b.bottomLabel || ""}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-col justify-between pb-5 text-[10px] text-[var(--muted)] tabular text-right shrink-0">
+          {ticks.map((t, i) => <span key={i}>{formatY(t)}</span>)}
+        </div>
+      </div>
+
+      {/* Inline legend matching Google Health */}
+      <div className="flex items-center justify-center gap-4 text-[11px] text-[var(--muted)] pt-0.5">
+        {goal > 0 && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 border-t border-dashed" style={{ borderColor: accent }} />
+            Goal
+          </span>
+        )}
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full" style={{ background: accent }} />
+          Goal met
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full" style={{ background: `${accent}55` }} />
+          Under goal
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function MetricDetailView({
   metric,
   onClose,
@@ -544,7 +799,7 @@ export default function MetricDetailView({
         .then((r) => setHydLogs(r.hydration || []))
         .catch(() => setHydLogs([]));
     }
-    if (metric === "heart_rate" && range === "D") {
+    if ((metric === "heart_rate" || metric === "zone_min") && range === "D") {
       apiFetch<HrPayload>(`/api/heart-rate?date=${selectedDate}`)
         .then(setHrData)
         .catch(() => setHrData(null));
@@ -727,7 +982,7 @@ export default function MetricDetailView({
             <p className="text-[13.5px] text-[var(--muted)] leading-snug">{statusLine}</p>
           </div>
 
-          {range === "D" && metric !== "heart_rate" && (
+          {metric !== "heart_rate" && (
             <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
               <svg viewBox="0 0 60 60" className="w-16 h-16 -rotate-90">
                 <circle cx="30" cy="30" r="24" fill="none" stroke="var(--surface-2)" strokeWidth="6" />
@@ -740,11 +995,24 @@ export default function MetricDetailView({
                   strokeWidth="6"
                   strokeLinecap="round"
                   strokeDasharray={circ}
-                  strokeDashoffset={goal > 0 ? circ * (1 - pct / 100) : circ * 0.25}
+                  strokeDashoffset={
+                    goal > 0
+                      ? circ * (1 - (range === "D" ? pct / 100 : Math.min(1, series.goalCount / Math.max(1, series.bars.length))))
+                      : circ * 0.25
+                  }
                   style={{ transition: "stroke-dashoffset 0.5s ease" }}
                 />
               </svg>
-              <Icon className="w-5 h-5 absolute" style={{ color: meta.accent }} />
+              {range === "D" ? (
+                <Icon className="w-5 h-5 absolute" style={{ color: meta.accent }} />
+              ) : (
+                <div className="absolute flex flex-col items-center leading-none tabular">
+                  <span className="text-[12px] font-black" style={{ color: meta.accent }}>
+                    {goal > 0 ? `${series.goalCount}/${series.bars.length}` : `${series.daysWithData}d`}
+                  </span>
+                  <span className="text-[9px] text-[var(--muted)] mt-0.5">{goal > 0 ? "hit" : "log"}</span>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -769,6 +1037,16 @@ export default function MetricDetailView({
             ) : (
               <div className="py-8 text-center text-[13.5px] text-[var(--muted)]">
                 No sleep session recorded for {offset === 0 ? "today" : fmtShortDate(selectedDate)}.
+              </div>
+            )}
+          </section>
+        ) : metric === "zone_min" && range === "D" ? (
+          <section className="fh-card rounded-3xl p-4">
+            {hrData && hrData.samples.length > 0 ? (
+              <HourlyZoneChart samples={hrData.samples} zones={hrData.zones} />
+            ) : (
+              <div className="py-8 text-center text-[13.5px] text-[var(--muted)]">
+                No intraday heart-rate data yet to split hourly zone minutes for {offset === 0 ? "today" : fmtShortDate(selectedDate)}.
               </div>
             )}
           </section>
@@ -828,16 +1106,17 @@ export default function MetricDetailView({
             />
           </section>
         ) : (
-          <section className="fh-card rounded-3xl p-4 space-y-2">
-            <MetricBarChart
+          <section
+            className="fh-card rounded-3xl p-4 space-y-2"
+            style={{ background: `linear-gradient(180deg, ${meta.accent}0f 0%, var(--surface) 58%)` }}
+          >
+            <CapsuleBarChart
               bars={series.bars}
               goal={goal}
               yMax={series.yMax}
               accent={meta.accent}
-              accentPale={meta.accentPale}
               formatY={(v) => meta.fmt(v)}
               goalLabel={goal > 0 ? meta.fmt(goal) : undefined}
-              heightClass="h-52"
               onSwipePrev={() => setOffset((o) => o + 1)}
               onSwipeNext={() => setOffset((o) => Math.max(0, o - 1))}
               onSelectBar={(b) => {
@@ -850,7 +1129,7 @@ export default function MetricDetailView({
           </section>
         )}
 
-        {/* Chronological Breakdown List (Google Health bottom section) */}
+        {/* Chronological Breakdown List (Google Health bottom section with inline mini-bars) */}
         <section className="space-y-2">
           <div className="flex items-center justify-between px-1 text-[13.5px] font-bold">
             <span>{metric === "water" && range === "D" ? (offset === 0 ? "Today" : fmtShortDate(selectedDate)) : "Recent history"}</span>
@@ -877,28 +1156,43 @@ export default function MetricDetailView({
               {breakdownRows.length === 0 ? (
                 <div className="px-4 py-5 text-center text-[13px] text-[var(--muted)]">No historical records yet.</div>
               ) : (
-                breakdownRows.map(([d, v]) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => {
-                      const diff = Math.round((Date.parse(`${todayIstYmd()}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 86_400_000);
-                      if (Number.isFinite(diff) && diff >= 0) { setRange("D"); setOffset(diff); }
-                    }}
-                    className="w-full px-4 py-3.5 flex items-center justify-between bg-transparent border-0 cursor-pointer text-left"
-                    style={{ borderColor: "var(--border)" }}
-                  >
-                    <div>
-                      <div className="text-[14px] font-medium text-[var(--text)]">{fmtDayLabel(d)}</div>
-                      {goal > 0 && v >= goal && (
-                        <div className="text-[11.5px]" style={{ color: "#4ade80" }}>Goal met</div>
-                      )}
-                    </div>
-                    <span className="text-[18px] font-extrabold tabular">
-                      {meta.fmt(v)} {meta.unit && meta.unit !== "g" ? <span className="text-[12.5px] font-medium text-[var(--muted)]">{meta.unit}</span> : null}
-                    </span>
-                  </button>
-                ))
+                breakdownRows.map(([d, v]) => {
+                  const rowMax = Math.max(goal > 0 ? goal : 1, ...breakdownRows.map((x) => x[1]), 1);
+                  const rowPct = Math.min(100, Math.max(4, Math.round((v / rowMax) * 100)));
+                  const met = goal > 0 && v >= goal;
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => {
+                        const diff = Math.round((Date.parse(`${todayIstYmd()}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 86_400_000);
+                        if (Number.isFinite(diff) && diff >= 0) { setRange("D"); setOffset(diff); }
+                      }}
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 bg-transparent border-0 cursor-pointer text-left"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[14px] font-semibold text-[var(--text)]">{fmtDayLabel(d)}</span>
+                          {met && (
+                            <span className="text-[10.5px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: "rgba(74,222,128,0.16)", color: "#4ade80" }}>
+                              Goal met
+                            </span>
+                          )}
+                        </div>
+                        <div className="h-1.5 w-full rounded-full fh-soft overflow-hidden">
+                          <div
+                            className="h-full rounded-full"
+                            style={{ width: `${rowPct}%`, background: met ? "#4ade80" : meta.accent }}
+                          />
+                        </div>
+                      </div>
+                      <span className="text-[17px] font-extrabold tabular shrink-0">
+                        {meta.fmt(v)} {meta.unit && meta.unit !== "g" ? <span className="text-[12px] font-medium text-[var(--muted)]">{meta.unit}</span> : null}
+                      </span>
+                    </button>
+                  );
+                })
               )}
             </div>
           )}

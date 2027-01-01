@@ -481,37 +481,78 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onOpenMetric
         </div>
       </section>
 
-      {/* 4. Zone Minutes — universal BLUE, independent ‹ ›, graph on W/M/3M */}
-      <section id="zone" className="fh-card rounded-3xl p-4 space-y-3 transition-shadow">
+      {/* 4. Zone Minutes — universal BLUE, circular arc ring on D, omni-clickable to drill-down */}
+      <section
+        id="zone"
+        onClick={() => onOpenMetric?.("zone_min")}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onOpenMetric?.("zone_min"); }}
+        className="fh-card rounded-3xl p-4 space-y-3 cursor-pointer transition-shadow"
+        style={{
+          background: "linear-gradient(145deg, rgba(56,189,248,0.12) 0%, var(--surface) 64%)",
+          borderColor: "rgba(56,189,248,0.28)"
+        }}
+      >
         <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => onOpenMetric?.("zone_min")}
-            className="min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer"
-          >
-            <div className="text-[13px] font-bold uppercase tracking-wider" style={{ color: "var(--sky)" }}>Zone Minutes ›</div>
-            <div className="text-[16px] font-semibold text-[var(--muted)] truncate">{azmSeries.rangeLabel}</div>
-          </button>
-          <PeriodNav
-            size="sm"
-            offset={azmOffset}
-            onPrev={() => setAzmOffset((o) => o + 1)}
-            onNext={() => setAzmOffset((o) => Math.max(0, o - 1))}
-            onReset={() => setAzmOffset(0)}
-          />
+          <div className="min-w-0">
+            <div className="text-[12.5px] font-bold uppercase tracking-wider" style={{ color: "var(--sky)" }}>Active Zone Min ›</div>
+            <div className="text-[14px] font-semibold text-[var(--muted)] truncate">{azmSeries.rangeLabel}</div>
+          </div>
+          <div onClick={(e) => e.stopPropagation()}>
+            <PeriodNav
+              size="sm"
+              offset={azmOffset}
+              onPrev={() => setAzmOffset((o) => o + 1)}
+              onNext={() => setAzmOffset((o) => Math.max(0, o - 1))}
+              onReset={() => setAzmOffset(0)}
+            />
+          </div>
         </div>
 
-        <div className="flex items-baseline gap-2 flex-wrap">
-          <span className="text-[32px] font-extrabold tabular leading-none" style={{ color: "var(--sky)" }}>
-            {Math.round(range === "D" ? azmSeries.selectedVal : azmSeries.avgVal)}
-          </span>
-          <span className="text-[15px] font-semibold text-[var(--muted)]">
-            {range === "D" ? `/ ${AZM_GOAL} min` : "min / day (avg)"}
-          </span>
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <span className="text-[34px] font-extrabold tabular leading-none" style={{ color: "var(--sky)" }}>
+                {Math.round(range === "D" ? azmSeries.selectedVal : azmSeries.avgVal)}
+              </span>
+              <span className="text-[14px] font-semibold text-[var(--muted)]">
+                {range === "D" ? `/ ${AZM_GOAL} min` : "min / day (avg)"}
+              </span>
+            </div>
+            <div className="text-[12.5px] text-[var(--muted)]">
+              {range === "D"
+                ? azmSeries.selectedVal >= AZM_GOAL
+                  ? "Daily zone goal hit — tap for breakdown"
+                  : `${Math.max(0, Math.round(AZM_GOAL - azmSeries.selectedVal))} min to daily goal`
+                : `Goal met on ${azmSeries.goalCount} of ${azmSeries.bars.length} days`}
+            </div>
+          </div>
+
+          <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
+            <svg viewBox="0 0 56 56" className="w-14 h-14 -rotate-90">
+              <circle cx="28" cy="28" r="22" fill="none" stroke="var(--surface-2)" strokeWidth="5.5" />
+              <circle
+                cx="28"
+                cy="28"
+                r="22"
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="5.5"
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 22}
+                strokeDashoffset={2 * Math.PI * 22 * (1 - Math.min(1, (range === "D" ? azmSeries.selectedVal : azmSeries.avgVal) / Math.max(1, AZM_GOAL)))}
+                style={{ transition: "stroke-dashoffset 0.5s ease" }}
+              />
+            </svg>
+            <span className="absolute text-[11px] font-black tabular" style={{ color: "#38bdf8" }}>
+              {Math.min(100, Math.round(((range === "D" ? azmSeries.selectedVal : azmSeries.avgVal) / Math.max(1, AZM_GOAL)) * 100))}%
+            </span>
+          </div>
         </div>
 
         {range === "D" ? (
-          <div className="h-3 rounded-full fh-soft overflow-hidden">
+          <div className="h-2.5 rounded-full fh-soft overflow-hidden">
             <div
               className="h-full rounded-full"
               style={{
@@ -521,27 +562,29 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onOpenMetric
             />
           </div>
         ) : (
-          <MetricBarChart
-            bars={azmSeries.bars}
-            goal={AZM_GOAL}
-            yMax={azmSeries.yMax}
-            accent="#0284c7"
-            accentPale="rgba(56,189,248,0.42)"
-            formatY={(v) => String(Math.round(v))}
-            goalLabel="45m"
-            heightClass="h-32"
-            compact
-            onSwipePrev={() => setAzmOffset((o) => o + 1)}
-            onSwipeNext={() => setAzmOffset((o) => Math.max(0, o - 1))}
-            onSelectBar={(b) => {
-              if (/^\d{4}-\d{2}-\d{2}$/.test(b.key)) {
-                const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
-                const diffDays = Math.round((Date.parse(`${todayIst}T00:00:00Z`) - Date.parse(`${b.key}T00:00:00Z`)) / 86_400_000);
-                if (diffDays >= 0) { setRange("D"); setAzmOffset(diffDays); return; }
-              }
-              onToast(b.label);
-            }}
-          />
+          <div onClick={(e) => e.stopPropagation()}>
+            <MetricBarChart
+              bars={azmSeries.bars}
+              goal={AZM_GOAL}
+              yMax={azmSeries.yMax}
+              accent="#0284c7"
+              accentPale="rgba(56,189,248,0.42)"
+              formatY={(v) => String(Math.round(v))}
+              goalLabel={`${AZM_GOAL}m`}
+              heightClass="h-32"
+              compact
+              onSwipePrev={() => setAzmOffset((o) => o + 1)}
+              onSwipeNext={() => setAzmOffset((o) => Math.max(0, o - 1))}
+              onSelectBar={(b) => {
+                if (/^\d{4}-\d{2}-\d{2}$/.test(b.key)) {
+                  const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+                  const diffDays = Math.round((Date.parse(`${todayIst}T00:00:00Z`) - Date.parse(`${b.key}T00:00:00Z`)) / 86_400_000);
+                  if (diffDays >= 0) { setRange("D"); setAzmOffset(diffDays); return; }
+                }
+                onToast(b.label);
+              }}
+            />
+          </div>
         )}
       </section>
 

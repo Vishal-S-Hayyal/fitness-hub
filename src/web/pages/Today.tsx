@@ -459,7 +459,17 @@ export default function TodayPage({ refreshTick, onNavigate, onOpenMetric, onToa
             c1 = "#34d399"; c2 = "#047857"; glow = "rgba(5,150,105,0.38)"; txtCol = "var(--green)";
           }
           return (
-            <button key={o.id} onClick={() => onNavigate(o.route, o.id === "steps" ? "steps" : o.id === "zone" ? "zone" : "calories")} className="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+            <button
+              key={o.id}
+              onClick={() => {
+                if (onOpenMetric) {
+                  onOpenMetric(o.id === "steps" ? "steps" : o.id === "zone" ? "zone_min" : "calories_in");
+                } else {
+                  onNavigate(o.route, o.id === "steps" ? "steps" : o.id === "zone" ? "zone" : "calories");
+                }
+              }}
+              className="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0"
+            >
               <div className={`orb-shell ${halo ? "over-halo" : ""}`} style={{ boxShadow: `0 10px 22px ${glow}, var(--well-shadow)` }}>
                 <div className="icon-layer"><OrbIcon id={o.id} fill="var(--empty-icon)" /></div>
                 <div className="orb-fill" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: `${fillPct}%`, background: `linear-gradient(180deg,${c1} 0%,${c2} 100%)` }}>
