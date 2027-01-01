@@ -531,7 +531,7 @@ export default function TodayPage({ refreshTick, onNavigate, onOpenMetric, onToa
       {/* 2B. Elevated Readiness & Metabolic Circle Previews */}
       <div className="grid grid-cols-2 gap-3">
         <button
-          onClick={() => onNavigate("/activity", "readiness")}
+          onClick={() => onOpenMetric ? onOpenMetric("readiness") : onNavigate("/activity", "readiness")}
           className="fh-card rounded-3xl p-3.5 flex flex-col gap-2.5 text-left cursor-pointer"
           style={{
             background: "linear-gradient(145deg, rgba(139,92,246,0.16) 0%, var(--surface) 64%)",

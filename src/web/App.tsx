@@ -761,6 +761,7 @@ export default function App() {
         <MetricDetailView
           metric={detailMetric}
           onClose={closeMetricDetail}
+          onSelectMetric={(k) => openMetricDetail(k)}
           onAskCoach={() => {
             setDetailMetric(null);
             navigate("/coach");

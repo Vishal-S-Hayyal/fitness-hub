@@ -453,12 +453,16 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onOpenMetric
             </div>
           </div>
           <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[18px] font-bold truncate" style={{ color: "#a78bfa" }}>Readiness · {readyLabel}</div>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onOpenMetric?.("readiness"); }}
+              className="min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer"
+            >
+              <div className="text-[18px] font-bold truncate" style={{ color: "#a78bfa" }}>Readiness · {readyLabel} ›</div>
               <div className="text-[13px] text-[var(--muted)] truncate">
                 {readiness ? `${readyCoverage}% data coverage · ${readiness.confidence} confidence` : "Sleep, HRV & RHR drivers"}
               </div>
-            </div>
+            </button>
             <span className="text-[14px] font-bold px-3 py-1 rounded-full fh-soft text-[var(--muted)] shrink-0">{readyOpen ? "▴" : "▾"}</span>
           </div>
         </div>

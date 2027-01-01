@@ -39,7 +39,8 @@ export type MetricKey =
   | "water"
   | "heart_rate"
   | "hrv"
-  | "rhr";
+  | "rhr"
+  | "readiness";
 
 interface MetricMeta {
   title: string;
@@ -49,7 +50,7 @@ interface MetricMeta {
   accent: string;
   accentPale: string;
   goalMode: "target" | "cap" | "info";
-  chartStyle: "bar" | "line_goal" | "line_range";
+  chartStyle: "bar" | "line_goal" | "line_range" | "readiness_bands";
   Icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
   fmt: (v: number) => string;
 }
@@ -196,6 +197,18 @@ const METRIC_META: Record<MetricKey, MetricMeta> = {
     accentPale: "rgba(74,222,128,0.20)",
     goalMode: "info",
     chartStyle: "line_range",
+    Icon: Activity,
+    fmt: (v) => String(Math.round(v))
+  },
+  readiness: {
+    title: "Daily readiness",
+    unit: "",
+    goalLabel: "recovery",
+    defaultGoal: 65,
+    accent: "#a78bfa",
+    accentPale: "rgba(167,139,250,0.24)",
+    goalMode: "info",
+    chartStyle: "readiness_bands",
     Icon: Activity,
     fmt: (v) => String(Math.round(v))
   }
@@ -687,14 +700,136 @@ function CapsuleBarChart({
   );
 }
 
+/** Google Health-style 3-band readiness line chart (1–29 low, 30–64 moderate, 65–100 high) */
+function ReadinessBandsChart({
+  bars,
+  onSelectBar
+}: {
+  bars: ChartBar[];
+  onSelectBar?: (b: ChartBar) => void;
+}) {
+  const W = 320;
+  const H = 180;
+  const left = 8;
+  const right = 278;
+  const top = 12;
+  const bottom = 148;
+  const plotW = right - left;
+  const plotH = bottom - top;
+  const toX = (i: number) => (bars.length <= 1 ? left + plotW / 2 : left + (i / (bars.length - 1)) * plotW);
+  const toY = (v: number) => top + (1 - Math.max(0, Math.min(100, v)) / 100) * plotH;
+
+  const y100 = toY(100);
+  const y65 = toY(65);
+  const y30 = toY(30);
+  const y1 = toY(1);
+
+  const pts = bars.map((b, i) => ({ b, x: toX(i), y: b.value > 0 ? toY(b.value) : null }));
+  const segments: string[] = [];
+  let cur = "";
+  for (const p of pts) {
+    if (p.y == null) {
+      if (cur) { segments.push(cur); cur = ""; }
+      continue;
+    }
+    cur += cur ? ` L ${p.x.toFixed(1)} ${p.y.toFixed(1)}` : `M ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+  }
+  if (cur) segments.push(cur);
+
+  const dotColor = (v: number) => (v >= 65 ? "#4ade80" : v >= 30 ? "#93c5fd" : "#fb923c");
+
+  return (
+    <div className="space-y-3">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-52 overflow-visible">
+        {/* 3 Shaded Threshold Bands */}
+        <rect x={left} y={y100} width={plotW} height={y65 - y100} rx={4} fill="rgba(74,222,128,0.16)" />
+        <rect x={left} y={y65} width={plotW} height={y30 - y65} fill="rgba(147,197,253,0.14)" />
+        <rect x={left} y={y30} width={plotW} height={y1 - y30} rx={4} fill="rgba(251,146,60,0.14)" />
+
+        {/* Dotted boundary thresholds */}
+        <line x1={left} x2={right} y1={y65} y2={y65} stroke="rgba(74,222,128,0.55)" strokeDasharray="2 4" strokeWidth="1.2" />
+        <line x1={left} x2={right} y1={y30} y2={y30} stroke="rgba(147,197,253,0.55)" strokeDasharray="2 4" strokeWidth="1.2" />
+
+        {/* Right-side ticks */}
+        {([100, 65, 30, 1] as const).map((t) => (
+          <text key={t} x={right + 8} y={toY(t) + 4} fontSize="10.5" fill="var(--muted)" className="tabular">
+            {t}
+          </text>
+        ))}
+
+        {/* Trend line */}
+        {segments.map((d, i) => (
+          <path key={i} d={d} fill="none" stroke="#4ade80" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        ))}
+
+        {/* Threshold-colored dots */}
+        {pts.map((p) => {
+          if (p.y == null) return null;
+          return (
+            <circle
+              key={p.b.key}
+              cx={p.x}
+              cy={p.y}
+              r={p.b.isSelected ? 5 : 3.6}
+              fill={dotColor(p.b.value)}
+              stroke="#0f172a"
+              strokeWidth="1.4"
+              className={onSelectBar ? "cursor-pointer" : ""}
+              onClick={() => onSelectBar?.(p.b)}
+            >
+              <title>{p.b.label}</title>
+            </circle>
+          );
+        })}
+
+        {/* Bottom X-axis labels */}
+        {pts.map((p, i) => {
+          if (!p.b.bottomLabel) return null;
+          return (
+            <text
+              key={`xl-${i}`}
+              x={p.x}
+              y={H - 6}
+              fontSize="10.5"
+              textAnchor="middle"
+              fill={p.b.isSelected ? "var(--text)" : "var(--muted)"}
+              fontWeight={p.b.isSelected ? "700" : "500"}
+            >
+              {p.b.bottomLabel}
+            </text>
+          );
+        })}
+      </svg>
+
+      {/* Legend */}
+      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11.5px] text-[var(--muted)]">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-full" style={{ background: "#fb923c" }} />
+          1–29 low
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-full" style={{ background: "#93c5fd" }} />
+          30–64 moderate
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-full" style={{ background: "#4ade80" }} />
+          65–100 high
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function MetricDetailView({
   metric,
   onClose,
-  onAskCoach
+  onAskCoach,
+  onSelectMetric
 }: {
   metric: MetricKey;
   onClose: () => void;
   onAskCoach: (prompt?: string) => void;
+  onSelectMetric?: (k: MetricKey) => void;
 }) {
   const meta = METRIC_META[metric];
   const [range, setRange] = useState<ChartRange>(metric === "hrv" || metric === "rhr" ? "W" : "D");
@@ -705,6 +840,7 @@ export default function MetricDetailView({
   const [sleepByDate, setSleepByDate] = useState<Map<string, SleepRow>>(() => new Map());
   const [hydLogs, setHydLogs] = useState<HydrationLogRow[]>([]);
   const [hrData, setHrData] = useState<HrPayload | null>(null);
+  const [readyZMap, setReadyZMap] = useState<Map<string, { hrvZ: number | null; rhrZ: number | null }>>(() => new Map());
 
   const selectedDate = addDaysYmd(todayIstYmd(), -offset);
 
@@ -775,6 +911,20 @@ export default function MetricDetailView({
           const m = new Map<string, number>();
           for (const v of vit.vitals || []) if (v.rhr_bpm != null && v.rhr_bpm > 0) m.set(v.date, Number(v.rhr_bpm));
           setValueMap(m);
+        } else if (metric === "readiness") {
+          const vit = await apiFetch<{
+            scores: Array<{ date: string; custom_readiness_score: number | null; hrv_zscore_14d: number | null; rhr_zscore_14d: number | null }>;
+          }>("/api/vitals?days=365");
+          const m = new Map<string, number>();
+          const zm = new Map<string, { hrvZ: number | null; rhrZ: number | null }>();
+          for (const s of vit.scores || []) {
+            if (s.custom_readiness_score != null && s.custom_readiness_score > 0) {
+              m.set(s.date, Math.round(Number(s.custom_readiness_score)));
+              zm.set(s.date, { hrvZ: s.hrv_zscore_14d, rhrZ: s.rhr_zscore_14d });
+            }
+          }
+          setValueMap(m);
+          setReadyZMap(zm);
         } else {
           const vit = await apiFetch<{ vitals: Array<{ date: string; hrv_ms: number | null; rhr_bpm: number | null }> }>("/api/vitals?days=365");
           const m = new Map<string, number>();
@@ -845,6 +995,16 @@ export default function MetricDetailView({
       return hrData && hrData.samples.length
         ? `High of ${hrData.max} BPM in ${hrHighZone} zone`
         : "No intraday samples recorded for this day";
+    }
+    if (metric === "readiness") {
+      if (range === "D") {
+        if (heroVal >= 65) return "Solid recovery — your body is ready for a push";
+        if (heroVal >= 30) return "Moderate recovery — steady training fits today";
+        return heroVal > 0 ? "Low recovery — prioritize rest and light movement" : "No readiness score recorded for this day";
+      }
+      if (series.avgVal >= 65) return "High readiness means that you were rested, recovered and primed to work out";
+      if (series.avgVal >= 30) return "Moderate readiness across this window — balance intensity with recovery";
+      return "Recovery trended low in this window";
     }
     if (metric === "sleep" && range !== "D") {
       return `You met your sleep goal on ${series.goalCount} day${series.goalCount === 1 ? "" : "s"}.`;
@@ -962,6 +1122,21 @@ export default function MetricDetailView({
                   </span>
                   <span className="text-[14px] font-medium text-[var(--muted)]">bpm</span>
                 </>
+              ) : metric === "readiness" && range !== "D" ? (
+                <span className="text-[32px] font-extrabold leading-none tracking-tight">
+                  {heroVal >= 65 ? "Mostly high" : heroVal >= 30 ? "Mostly moderate" : heroVal > 0 ? "Mostly low" : "—"}
+                </span>
+              ) : metric === "readiness" && range === "D" ? (
+                <>
+                  <span className="text-[36px] font-extrabold leading-none tracking-tight">
+                    {loading ? "—" : heroVal > 0 ? Math.round(heroVal) : "—"}
+                  </span>
+                  {heroVal > 0 && (
+                    <span className="text-[15px] font-bold" style={{ color: heroVal >= 65 ? "#4ade80" : heroVal >= 30 ? "#93c5fd" : "#fb923c" }}>
+                      {heroVal >= 65 ? "High" : heroVal >= 30 ? "Moderate" : "Low"}
+                    </span>
+                  )}
+                </>
               ) : (
                 <>
                   <span className="text-[34px] font-extrabold leading-none tracking-tight">
@@ -1018,7 +1193,59 @@ export default function MetricDetailView({
         </section>
 
         {/* Primary Interactive Visualization */}
-        {metric === "sleep" && range === "D" ? (
+        {metric === "readiness" && range === "D" ? (() => {
+          const z = readyZMap.get(selectedDate);
+          const hrvDesc = z?.hrvZ == null ? "No baseline yet" : z.hrvZ >= 0.4 ? "Higher than usual" : z.hrvZ <= -0.4 ? "Lower than usual" : "Within usual range";
+          const rhrDesc = z?.rhrZ == null ? "No baseline yet" : z.rhrZ <= -0.4 ? "Lower than usual" : z.rhrZ >= 0.4 ? "Higher than usual" : "Within usual range";
+          const impacts: Array<{ key: MetricKey; title: string; desc: string; Icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }> }> = [
+            { key: "hrv", title: "Heart rate variability (HRV)", desc: hrvDesc, Icon: HeartPulse },
+            { key: "sleep", title: "Past week of sleep", desc: "Duration and consistency", Icon: MoonStar },
+            { key: "rhr", title: "Resting heart rate (RHR)", desc: rhrDesc, Icon: Activity }
+          ];
+          return (
+            <section className="space-y-3">
+              <div className="space-y-1 px-0.5">
+                <h2 className="text-[17px] font-bold tracking-tight">What had an impact on your readiness</h2>
+                <p className="text-[13px] text-[var(--muted)]">Key indicators of recovery used to compute your daily score</p>
+              </div>
+              <div className="space-y-2">
+                {impacts.map((imp) => {
+                  const ImpIcon = imp.Icon;
+                  return (
+                    <button
+                      key={imp.key}
+                      type="button"
+                      onClick={() => onSelectMetric?.(imp.key)}
+                      className="w-full fh-card rounded-2xl p-3.5 flex items-center gap-3.5 text-left cursor-pointer border"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      <span className="w-9 h-9 rounded-xl fh-soft inline-flex items-center justify-center shrink-0">
+                        <ImpIcon className="w-5 h-5" style={{ color: "#a78bfa" }} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[14.5px] font-bold text-[var(--text)]">{imp.title}</div>
+                        <div className="text-[12.5px] text-[var(--muted)]">{imp.desc}</div>
+                      </div>
+                      <span className="text-[var(--muted)] text-[14px]">›</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })() : meta.chartStyle === "readiness_bands" && range !== "D" ? (
+          <section className="fh-card rounded-3xl p-4">
+            <ReadinessBandsChart
+              bars={series.bars}
+              onSelectBar={(b) => {
+                if (range === "W" || range === "M") {
+                  const diff = Math.round((Date.parse(`${todayIstYmd()}T00:00:00Z`) - Date.parse(`${b.key}T00:00:00Z`)) / 86_400_000);
+                  if (Number.isFinite(diff) && diff >= 0) { setRange("D"); setOffset(diff); }
+                }
+              }}
+            />
+          </section>
+        ) : metric === "sleep" && range === "D" ? (
           <section className="fh-card rounded-3xl p-4 space-y-4">
             {selectedSleep ? (
               <>
