@@ -403,7 +403,7 @@ DAILY GOALS:
 - Fiber: ${goals.daily_fiber_min_g}–${goals.daily_fiber_goal_g}g (aim 30–35g)
 - Water: ${goals.daily_water_ml} ml (zero-sugar sodas DO NOT count!)
 - Steps: ${goals.daily_steps} | Active Zone Min: ${goals.daily_active_zone_min} min | Sleep: ${goals.daily_sleep_hours}h
-- Net deficit streak rule: >=${goals.deficit_streak_min} kcal when calories > 0 (current streak: ${streak} days)
+- Net deficit streak rule: >=${goals.deficit_streak_min} kcal when calories > 0 (current streak: ${streak.streak} days as of ${streak.evaluatedEndingDate}, missed ${streak.missedLast30} in last 30d)
 - Target weight: ${goals.target_weight_kg} kg
 
 ACTIVE 5-DAY WORKOUT PLAN (today is ${todayWeekday}):
@@ -458,7 +458,10 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
 
   let modelUsed: string | undefined;
 
-  if (!env.GEMINI_API_KEY) {
+  const rawEnv = env as unknown as Record<string, string | undefined>;
+  const apiKey = (env.GEMINI_API_KEY || rawEnv.GEMINI_API_key || "").trim();
+
+  if (!apiKey) {
     usedFallback = true;
     const cal = Number(todayScore?.calories_in || 0);
     const prot = Number(todayScore?.protein_g || 0);
@@ -474,7 +477,7 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
       `**GEMINI_API_KEY is not configured yet on this Worker.**\n\n` +
       `Your AI Coach is already wired to your full D1 database — here is your live grounded snapshot (**${today}**, synced ${syncAgeMin == null ? "unknown" : `${syncAgeMin}m ago`}):\n` +
       `- **Readiness (${readiness.version}):** ${readiness.score ?? "—"} (${readiness.label}, ${readiness.coveragePct}% coverage)\n` +
-      `- **Activity:** ${steps.toLocaleString()} / ${goals.daily_steps.toLocaleString()} steps · ${azm} / ${goals.daily_active_zone_min} zone min · Streak: ${streak}d\n` +
+      `- **Activity:** ${steps.toLocaleString()} / ${goals.daily_steps.toLocaleString()} steps · ${azm} / ${goals.daily_active_zone_min} zone min · Streak: ${streak.streak}d\n` +
       `- **Sleep & Vitals:** ${sleepH} · HRV ${hrvStr} · RHR ${rhrStr}\n` +
       `- **Nutrition & Water:** ${cal} / ${goals.daily_calories_cap} kcal · ${prot} / ${goals.daily_protein_g}g P · ${fib} / ${goals.daily_fiber_goal_g}g Fib · ${water} / ${goals.daily_water_ml} ml\n` +
       `- **14d Baselines:** ${baselines.steps_14d_avg ?? "—"} steps · ${baselines.sleep_min_14d_avg ? `${(baselines.sleep_min_14d_avg / 60).toFixed(1)}h` : "—"} sleep · ${baselines.hrv_14d_avg ?? "—"} ms HRV · ${recentWorkouts.length} workouts\n\n` +
@@ -503,7 +506,6 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
     let lastStatus = 0;
     let succeeded = false;
 
-    const apiKey = env.GEMINI_API_KEY;
     const callModel = (modelName: string) => {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       return fetch(url, {
