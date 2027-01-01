@@ -522,18 +522,18 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
           onClick={() => onNavigate("/activity", "readiness")}
           className="fh-card rounded-3xl p-3.5 flex flex-col gap-2.5 text-left cursor-pointer"
           style={{
-            background: "linear-gradient(145deg, rgba(129,140,248,0.12) 0%, var(--surface) 62%)",
-            borderColor: "rgba(129,140,248,0.28)"
+            background: "linear-gradient(145deg, rgba(139,92,246,0.16) 0%, var(--surface) 64%)",
+            borderColor: "rgba(139,92,246,0.34)"
           }}
         >
           <div className="flex items-center justify-between w-full">
-            <span className="text-[12.5px] font-bold tracking-tight" style={{ color: "var(--indigo)" }}>Readiness</span>
+            <span className="text-[12.5px] font-bold tracking-tight" style={{ color: "#a78bfa" }}>Readiness</span>
             <span className="text-[12px] text-[var(--muted)] font-semibold">›</span>
           </div>
           <div className="flex items-center gap-2.5">
             <div className="relative flex items-center justify-center shrink-0">
-              <MiniRing val={readyScore ?? 0} c1="#818cf8" c2="#34d399" gid="hb-ready" />
-              <span className="absolute text-[14px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore ?? "—"}</span>
+              <MiniRing val={readyScore ?? 0} c1="#a78bfa" c2="#f472b6" gid="hb-ready" />
+              <span className="absolute text-[14px] font-black tabular" style={{ color: "#a78bfa" }}>{readyScore ?? "—"}</span>
             </div>
             <div className="min-w-0">
               <div className="text-[13px] font-bold leading-tight">{data?.readiness ? readyLabel : "Open view"}</div>
@@ -551,18 +551,18 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
           onClick={() => onNavigate("/diet", "metabolic")}
           className="fh-card rounded-3xl p-3.5 flex flex-col gap-2.5 text-left cursor-pointer"
           style={{
-            background: "linear-gradient(145deg, rgba(45,212,191,0.12) 0%, var(--surface) 62%)",
-            borderColor: "rgba(45,212,191,0.28)"
+            background: "linear-gradient(145deg, rgba(245,158,11,0.16) 0%, var(--surface) 64%)",
+            borderColor: "rgba(245,158,11,0.34)"
           }}
         >
           <div className="flex items-center justify-between w-full">
-            <span className="text-[12.5px] font-bold tracking-tight" style={{ color: "var(--teal)" }}>Metabolic</span>
+            <span className="text-[12.5px] font-bold tracking-tight" style={{ color: "#f59e0b" }}>Metabolic</span>
             <span className="text-[12px] text-[var(--muted)] font-semibold">›</span>
           </div>
           <div className="flex items-center gap-2.5">
             <div className="relative flex items-center justify-center shrink-0">
-              <MiniRing val={metScore} c1="#2dd4bf" c2="#22d3ee" gid="hb-met" />
-              <span className="absolute text-[14px] font-black tabular" style={{ color: "var(--teal)" }}>{metScore}</span>
+              <MiniRing val={metScore} c1="#fbbf24" c2="#f97316" gid="hb-met" />
+              <span className="absolute text-[14px] font-black tabular" style={{ color: "#f59e0b" }}>{metScore}</span>
             </div>
             <div className="min-w-0">
               <div className="text-[13px] font-bold leading-tight">{metScore >= 75 ? "Strong" : metScore >= 50 ? "Steady" : "Building"}</div>

@@ -227,19 +227,19 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
       </section>
 
       {/* Expanded Metabolic Load / Insulin-Sensitivity Index */}
-      <section id="metabolic" className="fh-card rounded-3xl p-4 space-y-2.5 transition-shadow" style={{ background: "linear-gradient(135deg,rgba(13,148,136,0.08),rgba(99,102,241,0.07))", borderColor: "rgba(13,148,136,0.28)" }}>
+      <section id="metabolic" className="fh-card rounded-3xl p-4 space-y-2.5 transition-shadow" style={{ background: "linear-gradient(135deg,rgba(245,158,11,0.14),rgba(249,115,22,0.09))", borderColor: "rgba(245,158,11,0.34)" }}>
         <button onClick={() => setMetOpen((v) => !v)} className="w-full flex items-center justify-between text-left cursor-pointer bg-transparent border-0 p-0">
           <div>
-            <div className="text-[12px] font-bold uppercase tracking-wider" style={{ color: "var(--teal)" }}>Metabolic Load Index · Deterministic</div>
-            <div className="text-base font-extrabold tabular">Insulin Sensitivity <span style={{ color: "var(--green)" }}>{metScore}</span><span className="text-[13px] font-medium text-[var(--muted)]"> / 100</span></div>
+            <div className="text-[12px] font-bold uppercase tracking-wider" style={{ color: "#f59e0b" }}>Metabolic Load Index · Deterministic</div>
+            <div className="text-base font-extrabold tabular">Insulin Sensitivity <span style={{ color: "#fb923c" }}>{metScore}</span><span className="text-[13px] font-medium text-[var(--muted)]"> / 100</span></div>
           </div>
           <span className="text-[12px] font-bold px-2.5 py-1 rounded-full fh-soft text-[var(--muted)]">{metOpen ? "▴" : "▾"}</span>
         </button>
         <div className="grid grid-cols-4 gap-1.5 text-center text-[12px] tabular">
-          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">GL/Timing</div><strong style={{ color: "var(--teal)" }}>{glTiming}/40</strong></div>
-          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">Post-Meal</div><strong style={{ color: "var(--cyan)" }}>{postMeal}/25</strong></div>
-          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">Sleep</div><strong style={{ color: "var(--green)" }}>{sleepPts}/20</strong></div>
-          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">RHR/Body</div><strong style={{ color: "var(--indigo)" }}>{rhrPts}/15</strong></div>
+          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">GL/Timing</div><strong style={{ color: "#f59e0b" }}>{glTiming}/40</strong></div>
+          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">Post-Meal</div><strong style={{ color: "#fb923c" }}>{postMeal}/25</strong></div>
+          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">Sleep</div><strong style={{ color: "#a78bfa" }}>{sleepPts}/20</strong></div>
+          <div className="fh-soft rounded-xl py-1.5"><div className="text-[var(--muted)] text-[12px]">RHR/Body</div><strong style={{ color: "#f472b6" }}>{rhrPts}/15</strong></div>
         </div>
         <div className={`acc-wrap ${metOpen ? "open" : ""}`}>
           <div className="acc-inner">

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, Check, Mic, MicOff, Send, Sparkles } from "lucide-react";
+import { ArrowUp, Check, Mic, MicOff, Plus, Sparkles, X } from "lucide-react";
 import { apiFetch } from "../lib/api";
 
 interface ChatMsg {
@@ -356,12 +356,20 @@ function EditableDraftCard({
   );
 }
 
-export default function CoachPage({ onLogged }: { onLogged: () => void }) {
+export default function CoachPage({
+  onLogged,
+  keyboardOpen = false,
+  onTypingChange
+}: {
+  onLogged: () => void;
+  keyboardOpen?: boolean;
+  onTypingChange?: (open: boolean) => void;
+}) {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
-  const [img, setImg] = useState<{ base64: string; mimeType: string; name: string } | null>(null);
+  const [img, setImg] = useState<{ base64: string; mimeType: string; name: string; dataUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -369,6 +377,8 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   const endRef = useRef<HTMLDivElement>(null);
   const initialScrolledRef = useRef(false);
   const recRef = useRef<{ stop: () => void } | null>(null);
+  const wantListeningRef = useRef(false);
+  const restartTimerRef = useRef<number | null>(null);
   const voiceBaseRef = useRef("");
   const pollRef = useRef<number | null>(null);
 
@@ -451,32 +461,42 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
       })
       .catch((e) => setError(formatCoachError(e, "Failed to load chat")));
   };
+  const stopMic = () => {
+    wantListeningRef.current = false;
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+    try { recRef.current?.stop(); } catch { /* ignore */ }
+    recRef.current = null;
+    setListening(false);
+  };
+
   useEffect(() => {
     initialScrolledRef.current = false;
     load(true);
     const onResume = () => {
-      if (document.visibilityState && document.visibilityState !== "visible") return;
+      if (document.visibilityState && document.visibilityState !== "visible") {
+        stopMic();
+        return;
+      }
       load(false);
     };
     document.addEventListener("visibilitychange", onResume);
     window.addEventListener("focus", onResume);
     return () => {
       stopPolling();
+      stopMic();
+      onTypingChange?.(false);
       document.removeEventListener("visibilitychange", onResume);
       window.removeEventListener("focus", onResume);
-      try { recRef.current?.stop(); } catch { /* ignore */ }
     };
   }, []);
   useEffect(() => {
     if (sending) scrollToBottom(false);
   }, [sending]);
 
-  const toggleMic = () => {
-    if (listening && recRef.current) {
-      try { recRef.current.stop(); } catch { /* ignore */ }
-      setListening(false);
-      return;
-    }
+  const startRecognitionSession = () => {
     const w = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
@@ -501,15 +521,18 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
     };
     const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SR) {
+      wantListeningRef.current = false;
+      setListening(false);
       setError("Voice input isn't supported in this browser. Try Chrome on Android or desktop.");
       return;
     }
-    setError(null);
-    voiceBaseRef.current = input.trim() ? `${input.trim()} ` : "";
+
     const rec = new SR();
     rec.lang = "en-IN";
     rec.interimResults = true;
-    rec.continuous = false;
+    rec.continuous = true;
+    let sessionFinal = "";
+
     rec.onresult = (ev) => {
       let finalTxt = "";
       let interimTxt = "";
@@ -519,26 +542,60 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
         if (res.isFinal) finalTxt += t;
         else interimTxt += t;
       }
+      sessionFinal = finalTxt;
       setInput(`${voiceBaseRef.current}${finalTxt}${interimTxt}`.trimStart());
     };
+
     rec.onerror = (ev) => {
-      if (ev.error && ev.error !== "no-speech" && ev.error !== "aborted") {
-        setError(ev.error === "not-allowed" ? "Microphone permission denied. Allow mic access in browser settings." : `Voice error: ${ev.error}`);
+      if (ev.error === "not-allowed" || ev.error === "service-not-allowed" || ev.error === "audio-capture") {
+        wantListeningRef.current = false;
+        setListening(false);
+        setError(
+          ev.error === "not-allowed"
+            ? "Microphone permission denied. Allow mic access in browser settings."
+            : `Voice error: ${ev.error}`
+        );
       }
-      setListening(false);
+      // For "no-speech" / "network" / "aborted", onend will auto-restart if still listening
     };
+
     rec.onend = () => {
-      setListening(false);
+      if (sessionFinal) {
+        voiceBaseRef.current = `${voiceBaseRef.current}${sessionFinal}`.trim() + " ";
+      }
       recRef.current = null;
+      if (wantListeningRef.current && (!document.visibilityState || document.visibilityState === "visible")) {
+        restartTimerRef.current = window.setTimeout(() => {
+          restartTimerRef.current = null;
+          if (wantListeningRef.current && (!document.visibilityState || document.visibilityState === "visible")) {
+            startRecognitionSession();
+          }
+        }, 120);
+      } else {
+        setListening(false);
+      }
     };
+
     recRef.current = rec;
     try {
       rec.start();
       setListening(true);
     } catch {
+      wantListeningRef.current = false;
       setListening(false);
       setError("Could not start microphone.");
     }
+  };
+
+  const toggleMic = () => {
+    if (wantListeningRef.current || listening) {
+      stopMic();
+      return;
+    }
+    setError(null);
+    voiceBaseRef.current = input.trim() ? `${input.trim()} ` : "";
+    wantListeningRef.current = true;
+    startRecognitionSession();
   };
 
   const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -549,18 +606,18 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
       const dataUrl = String(reader.result || "");
       const [meta, base64] = dataUrl.split(",");
       const mimeType = meta?.match(/data:([^;]+);/)?.[1] || "image/jpeg";
-      setImg({ base64, mimeType, name: file.name });
+      setImg({ base64, mimeType, name: file.name, dataUrl });
     };
     reader.readAsDataURL(file);
+    e.target.value = "";
   };
 
   const send = async () => {
     const text = input.trim();
     if (!text || sending) return;
-    if (listening && recRef.current) {
-      try { recRef.current.stop(); } catch { /* ignore */ }
-      setListening(false);
-    }
+    stopMic();
+    onTypingChange?.(false);
+    textareaRef.current?.blur();
     setSending(true);
     setError(null);
     setInput("");
@@ -690,23 +747,34 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
         <div ref={endRef} />
       </div>
 
-      {/* Antigravity-Style Spacious Composer above Floating Pill Bottom Nav */}
+      {/* Antigravity-Style Spacious Composer (docks flush above keyboard when typing) */}
       <div
-        className="fixed left-1/2 -translate-x-1/2 w-full max-w-md z-20 px-3 pt-2 pb-2"
+        className="fixed left-1/2 -translate-x-1/2 w-full max-w-md z-20 px-3 pt-2 pb-2 transition-all duration-200"
         style={{
-          bottom: "calc(76px + env(safe-area-inset-bottom, 0px))",
+          bottom: keyboardOpen ? "calc(6px + env(safe-area-inset-bottom, 0px))" : "calc(76px + env(safe-area-inset-bottom, 0px))",
           background: "linear-gradient(180deg, transparent 0%, var(--bg) 28%)"
         }}
       >
         <div
-          className={`rounded-[24px] bg-[var(--card)] border px-3.5 pt-3 pb-2.5 shadow-lg transition-colors space-y-2 ${
-            listening ? "border-[var(--rose)] ring-2 ring-[var(--rose)]/20" : "border-[var(--border)] focus-within:border-[var(--teal)]/60"
+          className={`rounded-[24px] bg-[var(--card)] border px-3.5 pt-3 pb-2.5 shadow-lg transition-colors space-y-2.5 ${
+            listening ? "border-[var(--rose)] ring-2 ring-[var(--rose)]/20" : "border-[var(--border)] focus-within:border-[var(--muted)]/60"
           }`}
         >
           {img && (
-            <div className="text-[12.5px] px-3 py-1.5 rounded-xl bg-[var(--surface-2)] border border-[var(--teal)]/30 flex items-center justify-between">
-              <span className="truncate font-medium">Photo: {img.name}</span>
-              <button onClick={() => setImg(null)} className="text-[var(--rose)] font-bold cursor-pointer shrink-0 ml-2 bg-transparent border-0">Remove</button>
+            <div className="relative inline-block">
+              <img
+                src={img.dataUrl}
+                alt={img.name}
+                className="w-14 h-14 object-cover rounded-xl border border-[var(--border)]"
+              />
+              <button
+                type="button"
+                onClick={() => setImg(null)}
+                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[var(--text)] text-[var(--surface)] inline-flex items-center justify-center cursor-pointer border-0 shadow"
+                aria-label="Remove attached photo"
+              >
+                <X className="w-3 h-3" />
+              </button>
             </div>
           )}
 
@@ -714,6 +782,8 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
             ref={textareaRef}
             rows={1}
             value={input}
+            onFocus={() => onTypingChange?.(true)}
+            onBlur={() => window.setTimeout(() => onTypingChange?.(false), 140)}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -721,9 +791,9 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
                 send();
               }
             }}
-            placeholder={listening ? "Listening… speak naturally" : "Ask coach, log a meal, or delete one…"}
+            placeholder={listening ? "Listening continuously… tap mic to stop" : "Ask coach, log a meal, or delete one…"}
             className="w-full resize-none bg-transparent text-[15px] leading-snug text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none overflow-y-auto"
-            style={{ minHeight: 26, maxHeight: 144 }}
+            style={{ minHeight: 28, maxHeight: 168 }}
           />
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -731,37 +801,42 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
               <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => fileRef.current?.click()}
-                className="w-9 h-9 rounded-full fh-soft text-[var(--muted)] hover:text-[var(--teal)] inline-flex items-center justify-center shrink-0 cursor-pointer border-0"
-                title="Attach Photo"
+                className="w-9 h-9 rounded-full bg-transparent hover:bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)] inline-flex items-center justify-center shrink-0 cursor-pointer border-0"
+                title="Attach photo"
                 aria-label="Attach photo"
               >
-                <Camera className="w-4.5 h-4.5" />
+                <Plus className="w-5 h-5" />
               </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={toggleMic}
                 className={`h-9 rounded-full inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer border-0 transition-all ${
                   listening
                     ? "px-3 bg-[var(--rose)] text-white animate-pulse text-[12px] font-bold"
-                    : "w-9 fh-soft text-[var(--muted)] hover:text-[var(--teal)]"
+                    : "w-9 bg-transparent hover:bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)]"
                 }`}
-                title={listening ? "Stop listening" : "Voice input"}
-                aria-label={listening ? "Stop voice input" : "Start voice input"}
+                title={listening ? "Stop listening" : "Voice input (continuous)"}
+                aria-label={listening ? "Stop voice input" : "Start continuous voice input"}
               >
-                {listening ? <><MicOff className="w-4 h-4" /> Listening…</> : <Mic className="w-4.5 h-4.5" />}
+                {listening ? <><MicOff className="w-4 h-4" /> Stop</> : <Mic className="w-4.5 h-4.5" />}
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={send}
+                disabled={sending || !input.trim()}
+                className="w-9 h-9 rounded-full bg-[#3b82f6] text-white inline-flex items-center justify-center shrink-0 cursor-pointer border-0 disabled:opacity-35 transition-opacity"
+                aria-label="Send message"
+              >
+                <ArrowUp className="w-4.5 h-4.5 stroke-[2.5]" />
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={send}
-              disabled={sending || !input.trim()}
-              className="w-9 h-9 rounded-full bg-[var(--teal)] text-[#04140e] inline-flex items-center justify-center shrink-0 cursor-pointer border-0 disabled:opacity-35 transition-opacity"
-              aria-label="Send message"
-            >
-              <Send className="w-4 h-4" />
-            </button>
           </div>
         </div>
       </div>

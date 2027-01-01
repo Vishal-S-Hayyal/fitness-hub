@@ -421,29 +421,29 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
         tabIndex={0}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setReadyOpen((v) => !v); }}
         className="fh-card rounded-3xl p-4 space-y-3 cursor-pointer transition-shadow"
-        style={{ background: "linear-gradient(135deg,rgba(99,102,241,0.08),rgba(16,185,129,0.07))", borderColor: "rgba(99,102,241,0.22)" }}
+        style={{ background: "linear-gradient(135deg,rgba(139,92,246,0.14),rgba(236,72,153,0.08))", borderColor: "rgba(139,92,246,0.34)" }}
       >
         <div className="flex items-center gap-3.5">
           <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
             <svg viewBox="0 0 56 56" className="w-16 h-16 -rotate-90">
               <defs>
                 <linearGradient id="actReadyGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stopColor="#818cf8" />
-                  <stop offset="55%" stopColor="#34d399" />
-                  <stop offset="100%" stopColor="#22d3ee" />
+                  <stop offset="0%" stopColor="#a78bfa" />
+                  <stop offset="55%" stopColor="#c084fc" />
+                  <stop offset="100%" stopColor="#f472b6" />
                 </linearGradient>
               </defs>
               <circle cx="28" cy="28" r="22" fill="none" stroke="var(--surface-2)" strokeWidth="5.5" />
               <circle cx="28" cy="28" r="22" fill="none" stroke="url(#actReadyGrad)" strokeWidth="5.5" strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={circ * (1 - (readyScore ?? 0) / 100)} />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
-              <span className="text-[19px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore ?? "—"}</span>
+              <span className="text-[19px] font-black tabular" style={{ color: "#a78bfa" }}>{readyScore ?? "—"}</span>
               <span className="text-[12px] font-bold uppercase tracking-wider text-[var(--muted)] mt-0.5">ready</span>
             </div>
           </div>
           <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-[18px] font-bold truncate" style={{ color: "var(--indigo)" }}>Readiness · {readyLabel}</div>
+              <div className="text-[18px] font-bold truncate" style={{ color: "#a78bfa" }}>Readiness · {readyLabel}</div>
               <div className="text-[13px] text-[var(--muted)] truncate">
                 {readiness ? `${readyCoverage}% data coverage · ${readiness.confidence} confidence` : "Sleep, HRV & RHR drivers"}
               </div>
@@ -452,16 +452,16 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
           </div>
         </div>
         <div className="grid grid-cols-3 gap-2 text-center text-[14px] tabular" onClick={(e) => e.stopPropagation()}>
-          <div className="fh-soft rounded-xl py-2.5 px-1"><span className="text-[var(--muted)] text-[12.5px] block">Sleep</span><strong style={{ color: "var(--green)" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
-          <button onClick={() => onOpenVProfile("hrv")} className="fh-soft rounded-xl py-2.5 px-1 cursor-pointer border-0"><span className="text-[var(--muted)] text-[12.5px] block">HRV</span><strong style={{ color: "var(--teal)" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms}ms` : "—"}</strong></button>
-          <button onClick={() => onOpenVProfile("rhr")} className="fh-soft rounded-xl py-2.5 px-1 cursor-pointer border-0"><span className="text-[var(--muted)] text-[12.5px] block">RHR</span><strong style={{ color: "var(--cyan)" }}>{vitals?.rhr_bpm ?? "—"}</strong></button>
+          <div className="fh-soft rounded-xl py-2.5 px-1"><span className="text-[var(--muted)] text-[12.5px] block">Sleep</span><strong style={{ color: "#a78bfa" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
+          <button onClick={() => onOpenVProfile("hrv")} className="fh-soft rounded-xl py-2.5 px-1 cursor-pointer border-0"><span className="text-[var(--muted)] text-[12.5px] block">HRV</span><strong style={{ color: "#c084fc" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms}ms` : "—"}</strong></button>
+          <button onClick={() => onOpenVProfile("rhr")} className="fh-soft rounded-xl py-2.5 px-1 cursor-pointer border-0"><span className="text-[var(--muted)] text-[12.5px] block">RHR</span><strong style={{ color: "#f472b6" }}>{vitals?.rhr_bpm ?? "—"}</strong></button>
         </div>
         <div className={`acc-wrap ${readyOpen ? "open" : ""}`} onClick={(e) => e.stopPropagation()}>
           <div className="acc-inner">
             <div className="pt-3 border-t space-y-2 text-[14px]" style={{ borderColor: "var(--border)" }}>
-              <div className="flex justify-between"><span className="text-[var(--muted)]">Sleep Efficiency (35%)</span><strong style={{ color: "var(--green)" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
-              <div className="flex justify-between"><span className="text-[var(--muted)]">Overnight HRV (35%)</span><strong style={{ color: "var(--teal)" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms} ms` : "—"}</strong></div>
-              <div className="flex justify-between"><span className="text-[var(--muted)]">Resting HR (20%)</span><strong style={{ color: "var(--cyan)" }}>{vitals?.rhr_bpm != null ? `${vitals.rhr_bpm} bpm` : "—"}</strong></div>
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Sleep Efficiency (35%)</span><strong style={{ color: "#a78bfa" }}>{sleepEff != null ? `${sleepEff}%` : "—"}</strong></div>
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Overnight HRV (35%)</span><strong style={{ color: "#c084fc" }}>{vitals?.hrv_ms != null ? `${vitals.hrv_ms} ms` : "—"}</strong></div>
+              <div className="flex justify-between"><span className="text-[var(--muted)]">Resting HR (20%)</span><strong style={{ color: "#f472b6" }}>{vitals?.rhr_bpm != null ? `${vitals.rhr_bpm} bpm` : "—"}</strong></div>
               <div className="text-[11.5px] text-[var(--muted)] pt-1">
                 Model: <code>{readiness?.algorithm_version ?? "readiness-v2"}</code> · Wellness indicator only, not medical advice.
               </div>

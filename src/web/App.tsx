@@ -82,6 +82,7 @@ export default function App() {
 
   // Direction-locked floating bottom nav + iOS slim sticky header + pull-to-refresh
   const [navHidden, setNavHidden] = useState(false);
+  const [coachTyping, setCoachTyping] = useState(false);
   const [slimHeader, setSlimHeader] = useState(false);
   const [showExactSync, setShowExactSync] = useState(false);
   const [pullPx, setPullPx] = useState(0);
@@ -687,12 +688,18 @@ export default function App() {
           />
         )}
         {route === "/vitals" && <VitalsPage refreshTick={refreshTick} />}
-        {route === "/coach" && <CoachPage onLogged={() => setRefreshTick((t) => t + 1)} />}
+        {route === "/coach" && (
+          <CoachPage
+            onLogged={() => setRefreshTick((t) => t + 1)}
+            keyboardOpen={coachTyping}
+            onTypingChange={setCoachTyping}
+          />
+        )}
         {route === "/plan" && <PlanPage refreshTick={refreshTick} onSaved={() => setRefreshTick((t) => t + 1)} />}
       </main>
 
-      {/* Frosted Floating Pill Bottom Tab Bar with Fluid Scroll Auto-Hide */}
-      <nav className={`fh-bottom-nav ${navHidden && route !== "/coach" ? "nav-hide" : ""}`} aria-label="Main navigation">
+      {/* Frosted Floating Pill Bottom Tab Bar with Fluid Scroll Auto-Hide (hidden while typing in Coach) */}
+      <nav className={`fh-bottom-nav ${(navHidden && route !== "/coach") || (route === "/coach" && coachTyping) ? "nav-hide" : ""}`} aria-label="Main navigation">
         <div className="nav-pill rounded-full px-2 py-1.5 grid grid-cols-5 items-center pointer-events-auto">
           {([
             { r: "/", label: "Today", Icon: Home },
