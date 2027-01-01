@@ -241,7 +241,7 @@ export default function App() {
     if (syncing) return;
     setSyncing(true);
     try {
-      const lookbackDays = triggerType === "open" ? 2 : 7;
+      const lookbackDays = 2;
       const res = await apiFetch<{ status: string; rowsUpserted: number; errors: string[] }>("/api/sync/run", {
         method: "POST",
         body: JSON.stringify({ triggerType, lookbackDays })

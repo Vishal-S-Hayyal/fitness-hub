@@ -365,10 +365,21 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const initialScrolledRef = useRef(false);
   const recRef = useRef<{ stop: () => void } | null>(null);
   const voiceBaseRef = useRef("");
+  const pollRef = useRef<number | null>(null);
+
+  const PENDING_KEY = "fh_coach_pending_at";
+
+  const stopPolling = () => {
+    if (pollRef.current !== null) {
+      window.clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  };
 
   const scrollToBottom = (instant: boolean) => {
     window.requestAnimationFrame(() => {
@@ -379,10 +390,58 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
     });
   };
 
+  const resizeTextarea = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(144, Math.max(24, el.scrollHeight))}px`;
+  };
+
+  useEffect(() => {
+    resizeTextarea();
+  }, [input]);
+
+  const startPendingPoll = () => {
+    if (pollRef.current !== null) return;
+    pollRef.current = window.setInterval(async () => {
+      const startedAt = Number(localStorage.getItem(PENDING_KEY) || 0);
+      if (startedAt && Date.now() - startedAt > 65_000) {
+        localStorage.removeItem(PENDING_KEY);
+        setSending(false);
+        stopPolling();
+        return;
+      }
+      try {
+        const res = await apiFetch<{ messages: ChatMsg[] }>("/api/coach/messages");
+        setMessages(res.messages);
+        const last = res.messages[res.messages.length - 1];
+        if (last && last.role === "assistant") {
+          localStorage.removeItem(PENDING_KEY);
+          setSending(false);
+          stopPolling();
+          window.setTimeout(() => scrollToBottom(false), 40);
+        }
+      } catch {
+        // Ignore transient offline errors while waiting for background reply
+      }
+    }, 1800);
+  };
+
   const load = (isInitial = false) => {
     apiFetch<{ messages: ChatMsg[] }>("/api/coach/messages")
       .then((res) => {
         setMessages(res.messages);
+        const last = res.messages[res.messages.length - 1];
+        const pendingAt = Number(localStorage.getItem(PENDING_KEY) || 0);
+        const isFreshPending = pendingAt > 0 && Date.now() - pendingAt < 65_000;
+        if (isFreshPending && (!last || last.role === "user")) {
+          setSending(true);
+          startPendingPoll();
+        } else if (last && last.role === "assistant") {
+          localStorage.removeItem(PENDING_KEY);
+          setSending(false);
+          stopPolling();
+        }
         if (isInitial || !initialScrolledRef.current) {
           initialScrolledRef.current = true;
           window.setTimeout(() => scrollToBottom(true), 40);
@@ -395,7 +454,16 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   useEffect(() => {
     initialScrolledRef.current = false;
     load(true);
+    const onResume = () => {
+      if (document.visibilityState && document.visibilityState !== "visible") return;
+      load(false);
+    };
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("focus", onResume);
     return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("focus", onResume);
       try { recRef.current?.stop(); } catch { /* ignore */ }
     };
   }, []);
@@ -496,9 +564,11 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
     setSending(true);
     setError(null);
     setInput("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
     const currentImg = img;
     setImg(null);
     const tempId = -Date.now();
+    localStorage.setItem(PENDING_KEY, String(Date.now()));
     setMessages((prev) => [...prev, { id: tempId, role: "user", content: text, has_image: currentImg ? 1 : 0 }]);
     try {
       await apiFetch("/api/coach/chat", {
@@ -509,12 +579,25 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
           imageMimeType: currentImg?.mimeType
         })
       });
+      localStorage.removeItem(PENDING_KEY);
+      stopPolling();
+      setSending(false);
       load(false);
     } catch (err) {
-      setMessages((prev) => prev.filter((m) => m.id !== tempId));
-      setError(formatCoachError(err, "Coach error"));
-    } finally {
-      setSending(false);
+      const raw = err instanceof Error ? err.message : "";
+      const isBackgroundAbort =
+        !raw ||
+        /failed to fetch|load failed|network|abort|timeout/i.test(raw);
+      if (isBackgroundAbort) {
+        // Server keeps running via waitUntil — poll seamlessly until the reply lands in D1
+        startPendingPoll();
+      } else {
+        localStorage.removeItem(PENDING_KEY);
+        stopPolling();
+        setSending(false);
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setError(formatCoachError(err, "Coach error"));
+      }
     }
   };
 
@@ -542,7 +625,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   };
 
   return (
-    <div className="space-y-4 pb-32">
+    <div className="space-y-4 pb-44">
       {error && (
         <div className="rounded-2xl border border-[var(--rose)]/40 bg-[var(--card)] p-3.5 text-[13px] text-[var(--rose)]">
           {error}
@@ -607,59 +690,79 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
         <div ref={endRef} />
       </div>
 
-      {/* Fixed Opaque Composer above Floating Pill Bottom Nav */}
+      {/* Antigravity-Style Spacious Composer above Floating Pill Bottom Nav */}
       <div
-        className="fixed left-1/2 -translate-x-1/2 w-full max-w-md z-20 px-3 py-2 border-t border-[var(--border)] space-y-1.5"
+        className="fixed left-1/2 -translate-x-1/2 w-full max-w-md z-20 px-3 pt-2 pb-2"
         style={{
-          bottom: "calc(78px + env(safe-area-inset-bottom, 0px))",
-          background: "var(--bg)"
+          bottom: "calc(76px + env(safe-area-inset-bottom, 0px))",
+          background: "linear-gradient(180deg, transparent 0%, var(--bg) 28%)"
         }}
       >
-        {img && (
-          <div className="text-[13px] px-3 py-1.5 rounded-xl bg-[var(--card)] border border-[var(--accent)]/40 flex items-center justify-between">
-            <span className="truncate">Photo attached: {img.name}</span>
-            <button onClick={() => setImg(null)} className="text-[var(--rose)] font-bold cursor-pointer shrink-0 ml-2">Remove</button>
-          </div>
-        )}
-        <div className="flex items-center gap-2">
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="w-11 h-11 rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--accent)] inline-flex items-center justify-center shrink-0 cursor-pointer"
-            title="Attach Photo"
-          >
-            <Camera className="w-5 h-5" />
-          </button>
-          <input
+        <div
+          className={`rounded-[24px] bg-[var(--card)] border px-3.5 pt-3 pb-2.5 shadow-lg transition-colors space-y-2 ${
+            listening ? "border-[var(--rose)] ring-2 ring-[var(--rose)]/20" : "border-[var(--border)] focus-within:border-[var(--teal)]/60"
+          }`}
+        >
+          {img && (
+            <div className="text-[12.5px] px-3 py-1.5 rounded-xl bg-[var(--surface-2)] border border-[var(--teal)]/30 flex items-center justify-between">
+              <span className="truncate font-medium">Photo: {img.name}</span>
+              <button onClick={() => setImg(null)} className="text-[var(--rose)] font-bold cursor-pointer shrink-0 ml-2 bg-transparent border-0">Remove</button>
+            </div>
+          )}
+
+          <textarea
+            ref={textareaRef}
+            rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
-            placeholder={listening ? "Listening…" : "Message coach…"}
-            className={`flex-1 min-w-0 h-11 px-4 rounded-full border bg-[var(--card)] text-[14px] focus:outline-none transition-colors ${
-              listening ? "border-[var(--rose)] ring-2 ring-[var(--rose)]/25" : "border-[var(--border)] focus:border-[var(--accent)]"
-            }`}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder={listening ? "Listening… speak naturally" : "Ask coach, log a meal, or delete one…"}
+            className="w-full resize-none bg-transparent text-[15px] leading-snug text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none overflow-y-auto"
+            style={{ minHeight: 26, maxHeight: 144 }}
           />
-          <button
-            type="button"
-            onClick={toggleMic}
-            className={`w-11 h-11 rounded-full border inline-flex items-center justify-center shrink-0 cursor-pointer transition-all ${
-              listening
-                ? "border-[var(--rose)] bg-[var(--rose)] text-white animate-pulse"
-                : "border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--accent)]"
-            }`}
-            title={listening ? "Stop listening" : "Voice input"}
-            aria-label={listening ? "Stop voice input" : "Start voice input"}
-          >
-            {listening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-          </button>
-          <button
-            onClick={send}
-            disabled={sending || !input.trim()}
-            className="w-11 h-11 rounded-full bg-[var(--accent)] text-[#04140e] inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
-          >
-            <Send className="w-5 h-5" />
-          </button>
+
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex items-center gap-1.5">
+              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="w-9 h-9 rounded-full fh-soft text-[var(--muted)] hover:text-[var(--teal)] inline-flex items-center justify-center shrink-0 cursor-pointer border-0"
+                title="Attach Photo"
+                aria-label="Attach photo"
+              >
+                <Camera className="w-4.5 h-4.5" />
+              </button>
+              <button
+                type="button"
+                onClick={toggleMic}
+                className={`h-9 rounded-full inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer border-0 transition-all ${
+                  listening
+                    ? "px-3 bg-[var(--rose)] text-white animate-pulse text-[12px] font-bold"
+                    : "w-9 fh-soft text-[var(--muted)] hover:text-[var(--teal)]"
+                }`}
+                title={listening ? "Stop listening" : "Voice input"}
+                aria-label={listening ? "Stop voice input" : "Start voice input"}
+              >
+                {listening ? <><MicOff className="w-4 h-4" /> Listening…</> : <Mic className="w-4.5 h-4.5" />}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={send}
+              disabled={sending || !input.trim()}
+              className="w-9 h-9 rounded-full bg-[var(--teal)] text-[#04140e] inline-flex items-center justify-center shrink-0 cursor-pointer border-0 disabled:opacity-35 transition-opacity"
+              aria-label="Send message"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -230,7 +230,7 @@ app.post("/api/sync/run", async (c) => {
   const trigger = body.triggerType || "manual";
   const lookback = trigger === "backfill"
     ? Math.min(90, Math.max(7, Number(body.lookbackDays || 60)))
-    : Math.min(60, Math.max(7, Number(body.lookbackDays || 30)));
+    : Math.min(60, Math.max(1, Number(body.lookbackDays || 2)));
   const summary = await runIncrementalSync(c.env, trigger, lookback);
   return c.json(summary, summary.status === "error" ? 502 : 200);
 });
@@ -523,7 +523,11 @@ app.post("/api/coach/chat", async (c) => {
     imageMimeType: z.string().optional()
   }).safeParse(await c.req.json());
   if (!body.success) return c.json({ error: body.error.flatten() }, 400);
-  const out = await askCoach(c.env, body.data.message, body.data.imageBase64, body.data.imageMimeType);
+  const job = askCoach(c.env, body.data.message, body.data.imageBase64, body.data.imageMimeType);
+  // Ensure the Worker completes the Gemini call and writes the reply to D1
+  // even if the user switches tabs, locks their phone, or drops the connection.
+  c.executionCtx?.waitUntil(job.catch(() => {}));
+  const out = await job;
   return c.json(out);
 });
 
