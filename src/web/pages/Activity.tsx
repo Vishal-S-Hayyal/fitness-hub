@@ -101,7 +101,7 @@ function PeriodNav({
 }
 
 export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: Props) {
-  const [range, setRange] = useState<ChartRange>("W");
+  const [range, setRange] = useState<ChartRange>("D");
   const [mode, setMode] = useState<"official" | "shadow">("official");
   const [showAllWorkouts, setShowAllWorkouts] = useState(false);
 
@@ -278,7 +278,16 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
           formatY={(v) => Math.round(v).toLocaleString()}
           goalLabel="12,000"
           heightClass="h-44"
-          onSelectBar={(b) => onToast(b.label)}
+          onSwipePrev={() => setStepsOffset((o) => o + 1)}
+          onSwipeNext={() => setStepsOffset((o) => Math.max(0, o - 1))}
+          onSelectBar={(b) => {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(b.key)) {
+              const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+              const diffDays = Math.round((Date.parse(`${todayIst}T00:00:00Z`) - Date.parse(`${b.key}T00:00:00Z`)) / 86_400_000);
+              if (diffDays >= 0) { setRange("D"); setStepsOffset(diffDays); return; }
+            }
+            onToast(b.label);
+          }}
         />
       </section>
 
@@ -382,7 +391,16 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
                   goalLabel={sel.goalText}
                   heightClass="h-36"
                   compact
-                  onSelectBar={(b) => onToast(b.label)}
+                  onSwipePrev={() => sel.setOffset((o) => o + 1)}
+                  onSwipeNext={() => sel.setOffset((o) => Math.max(0, o - 1))}
+                  onSelectBar={(b) => {
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(b.key)) {
+                      const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+                      const diffDays = Math.round((Date.parse(`${todayIst}T00:00:00Z`) - Date.parse(`${b.key}T00:00:00Z`)) / 86_400_000);
+                      if (diffDays >= 0) { setRange("D"); sel.setOffset(diffDays); return; }
+                    }
+                    onToast(b.label);
+                  }}
                 />
               ) : (
                 <div className="flex items-baseline gap-2">
@@ -498,7 +516,16 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
             goalLabel="45m"
             heightClass="h-32"
             compact
-            onSelectBar={(b) => onToast(b.label)}
+            onSwipePrev={() => setAzmOffset((o) => o + 1)}
+            onSwipeNext={() => setAzmOffset((o) => Math.max(0, o - 1))}
+            onSelectBar={(b) => {
+              if (/^\d{4}-\d{2}-\d{2}$/.test(b.key)) {
+                const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+                const diffDays = Math.round((Date.parse(`${todayIst}T00:00:00Z`) - Date.parse(`${b.key}T00:00:00Z`)) / 86_400_000);
+                if (diffDays >= 0) { setRange("D"); setAzmOffset(diffDays); return; }
+              }
+              onToast(b.label);
+            }}
           />
         )}
       </section>

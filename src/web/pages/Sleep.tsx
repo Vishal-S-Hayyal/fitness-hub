@@ -108,7 +108,21 @@ export default function SleepPage({ refreshTick, onOpenVProfile }: Props) {
       </div>
 
       {/* Hero Sleep Card — Hypnogram on D, Google Health Avg Bar Chart on W/M/3M/Y */}
-      <section className="fh-card rounded-3xl p-4 space-y-4">
+      <section
+        className="fh-card rounded-3xl p-4 space-y-4"
+        onTouchStart={(e) => {
+          const x = e.touches[0].clientX;
+          (e.currentTarget as HTMLElement).dataset.sx = String(x);
+        }}
+        onTouchEnd={(e) => {
+          if (range !== "D") return;
+          const sx = Number((e.currentTarget as HTMLElement).dataset.sx || NaN);
+          if (Number.isNaN(sx)) return;
+          const dx = e.changedTouches[0].clientX - sx;
+          if (dx > 48) setOffset((o) => Math.min(Math.max(0, sessions.length - 1), o + 1));
+          else if (dx < -48) setOffset((o) => Math.max(0, o - 1));
+        }}
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="text-[12.5px] font-bold uppercase tracking-wider" style={{ color: "var(--sky)" }}>Sleep</div>
@@ -189,6 +203,14 @@ export default function SleepPage({ refreshTick, onOpenVProfile }: Props) {
               formatY={(v) => `${Math.round(v / 60)}h`}
               goalLabel="7h"
               heightClass="h-44"
+              onSwipePrev={() => setOffset((o) => o + 1)}
+              onSwipeNext={() => setOffset((o) => Math.max(0, o - 1))}
+              onSelectBar={(b) => {
+                if (range === "W" || range === "M") {
+                  const idx = sessions.findIndex((s) => s.date === b.key);
+                  if (idx >= 0) { setRange("D"); setOffset(idx); }
+                }
+              }}
             />
           </div>
         )}

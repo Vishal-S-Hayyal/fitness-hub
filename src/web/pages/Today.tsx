@@ -516,53 +516,66 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
         <p className="text-[12.5px] leading-snug opacity-92">{mentorBody}</p>
       </div>
 
-      {/* 2B. Variant B Card — Minimized Circle Previews (Expanded views live in Activity & Diet) */}
-      <div className="fh-card rounded-3xl p-3 grid grid-cols-2 gap-2.5">
-        <button onClick={() => onNavigate("/activity", "readiness")} className="fh-soft rounded-2xl p-3 flex items-center gap-2.5 text-left cursor-pointer border-0">
-          <div className="relative flex items-center justify-center shrink-0">
-            <MiniRing val={readyScore ?? 0} c1="#818cf8" c2="#34d399" gid="hb-ready" />
-            <span className="absolute text-[13px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore ?? "—"}</span>
+      {/* 2B. Elevated Readiness & Metabolic Circle Previews */}
+      <div className="grid grid-cols-2 gap-3">
+        <button
+          onClick={() => onNavigate("/activity", "readiness")}
+          className="fh-card rounded-3xl p-3.5 flex flex-col gap-2.5 text-left cursor-pointer"
+          style={{
+            background: "linear-gradient(145deg, rgba(129,140,248,0.12) 0%, var(--surface) 62%)",
+            borderColor: "rgba(129,140,248,0.28)"
+          }}
+        >
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[12.5px] font-bold tracking-tight" style={{ color: "var(--indigo)" }}>Readiness</span>
+            <span className="text-[12px] text-[var(--muted)] font-semibold">›</span>
           </div>
-          <div className="min-w-0">
-            <div className="text-[13.5px] font-bold truncate">Readiness ›</div>
-            <div className="text-[12px] text-[var(--muted)] truncate">{data?.readiness ? readyLabel : (data?.vitals?.hrv_ms ? `HRV ${data.vitals.hrv_ms} ms` : "Open view")}</div>
+          <div className="flex items-center gap-2.5">
+            <div className="relative flex items-center justify-center shrink-0">
+              <MiniRing val={readyScore ?? 0} c1="#818cf8" c2="#34d399" gid="hb-ready" />
+              <span className="absolute text-[14px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore ?? "—"}</span>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[13px] font-bold leading-tight">{data?.readiness ? readyLabel : "Open view"}</div>
+              <div className="text-[11.5px] text-[var(--muted)] tabular mt-0.5 truncate">
+                {data?.vitals?.hrv_ms != null ? `HRV ${data.vitals.hrv_ms} ms` : (sl ? `${sl.efficiency_pct}% eff` : "No vitals")}
+              </div>
+              <div className="text-[11.5px] text-[var(--muted)] tabular truncate">
+                {data?.vitals?.rhr_bpm != null ? `RHR ${data.vitals.rhr_bpm} bpm` : (data?.readiness ? `${data.readiness.data_coverage_pct}% cov` : "—")}
+              </div>
+            </div>
           </div>
         </button>
-        <button onClick={() => onNavigate("/diet", "metabolic")} className="fh-soft rounded-2xl p-3 flex items-center gap-2.5 text-left cursor-pointer border-0">
-          <div className="relative flex items-center justify-center shrink-0">
-            <MiniRing val={metScore} c1="#2dd4bf" c2="#22d3ee" gid="hb-met" />
-            <span className="absolute text-[13px] font-black tabular" style={{ color: "var(--teal)" }}>{metScore}</span>
+
+        <button
+          onClick={() => onNavigate("/diet", "metabolic")}
+          className="fh-card rounded-3xl p-3.5 flex flex-col gap-2.5 text-left cursor-pointer"
+          style={{
+            background: "linear-gradient(145deg, rgba(45,212,191,0.12) 0%, var(--surface) 62%)",
+            borderColor: "rgba(45,212,191,0.28)"
+          }}
+        >
+          <div className="flex items-center justify-between w-full">
+            <span className="text-[12.5px] font-bold tracking-tight" style={{ color: "var(--teal)" }}>Metabolic</span>
+            <span className="text-[12px] text-[var(--muted)] font-semibold">›</span>
           </div>
-          <div className="min-w-0">
-            <div className="text-[13.5px] font-bold truncate">Metabolic ›</div>
-            <div className="text-[12px] text-[var(--muted)] truncate">{fiberG > 0 ? `${Math.round(fiberG)}g fiber` : "Index 0–100"}</div>
+          <div className="flex items-center gap-2.5">
+            <div className="relative flex items-center justify-center shrink-0">
+              <MiniRing val={metScore} c1="#2dd4bf" c2="#22d3ee" gid="hb-met" />
+              <span className="absolute text-[14px] font-black tabular" style={{ color: "var(--teal)" }}>{metScore}</span>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[13px] font-bold leading-tight">{metScore >= 75 ? "Strong" : metScore >= 50 ? "Steady" : "Building"}</div>
+              <div className="text-[11.5px] text-[var(--muted)] tabular mt-0.5 truncate">
+                {Math.round(fiberG)}g fiber
+              </div>
+              <div className="text-[11.5px] text-[var(--muted)] tabular truncate">
+                {hometown ? "No deficit cap" : (net <= 0 ? `−${Math.abs(net).toLocaleString()} kcal` : `+${net.toLocaleString()} kcal`)}
+              </div>
+            </div>
           </div>
         </button>
       </div>
-
-      {/* 2C. Personal Pattern Radar (Zero-LLM D1 Correlations) */}
-      {patternData && patternData.insights.length > 0 && (
-        <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1">
-          {patternData.insights.map((ins) => {
-            const accent =
-              ins.tone === "amber" ? "var(--amber)" :
-              ins.tone === "indigo" ? "var(--indigo)" :
-              ins.tone === "sky" ? "var(--sky)" : "var(--teal)";
-            return (
-              <div
-                key={ins.id}
-                className="min-w-[235px] max-w-[260px] shrink-0 fh-card rounded-2xl p-3.5 space-y-1"
-              >
-                <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: accent }}>
-                  {ins.tag}
-                </div>
-                <div className="text-[13.5px] font-bold leading-snug">{ins.title}</div>
-                <div className="text-[12px] text-[var(--muted)] leading-snug">{ins.detail}</div>
-              </div>
-            );
-          })}
-        </div>
-      )}
 
       {/* 3. Side-by-Side Cut/Balance Meter & Sip Tracker */}
       <div className="grid grid-cols-2 gap-3">
