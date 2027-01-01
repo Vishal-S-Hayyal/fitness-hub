@@ -172,16 +172,49 @@ button:active {
   box-shadow: 0 0 0 3px rgba(225,29,72,0.4), 0 12px 26px rgba(225,29,72,0.36), var(--well-shadow) !important;
 }
 
-/* Native Docked Android / iOS Bottom Tab Bar */
+/* Dynamic GPU-only Liquid Wave inside 3D Orbs */
+@keyframes orbWave {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+@keyframes orbWaveSlow {
+  0% { transform: translate3d(-50%, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+.orb-fill {
+  transition: height 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: height;
+}
+.orb-wave {
+  position: absolute;
+  left: 0;
+  top: -6px;
+  width: 200%;
+  height: 10px;
+  pointer-events: none;
+  animation: orbWave 4.6s linear infinite;
+  will-change: transform;
+}
+.orb-wave-back {
+  position: absolute;
+  left: 0;
+  top: -8px;
+  width: 200%;
+  height: 11px;
+  opacity: 0.42;
+  pointer-events: none;
+  animation: orbWaveSlow 7.2s linear infinite;
+  will-change: transform;
+}
+
+/* Solid Opaque Native Docked Android / iOS Bottom Tab Bar */
 .nav-bar {
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--surface);
   border-top: 1px solid var(--border);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
   box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.06);
 }
 html.dark .nav-bar {
-  background: rgba(18, 25, 24, 0.94);
+  background: var(--surface);
   box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.45);
 }
 .fh-bottom-nav {
@@ -200,21 +233,40 @@ html.dark .nav-bar {
   opacity: 0;
 }
 
-/* Calm iOS Popover anchored softly to V badge */
-.fh-v-popover {
-  transform: translate3d(-50%, 0, 0);
+/* Native iOS / Android Modal Bottom Sheet for V Profile */
+.fh-v-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(2, 8, 10, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   opacity: 1;
-  transition: opacity 0.18s ease, transform 0.2s var(--ios-ease);
-  will-change: transform, opacity;
+  transition: opacity 0.24s ease;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
 }
-.fh-v-popover.v-closed {
-  transform: translate3d(-50%, -6px, 0);
+.fh-v-backdrop.v-closed {
   opacity: 0;
-  transition: opacity 0.14s ease, transform 0.16s ease;
   pointer-events: none !important;
 }
-.fh-v-popover.v-closed .fh-v-popover-inner {
-  pointer-events: none !important;
+.fh-v-sheet {
+  width: 100%;
+  max-width: 28rem;
+  max-height: 88dvh;
+  overflow-y: auto;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-radius: 28px 28px 0 0;
+  padding: 10px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.42);
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+}
+.fh-v-backdrop.v-closed .fh-v-sheet {
+  transform: translate3d(0, 105%, 0);
 }
 
 /* Calm native-feeling accordions */
@@ -236,25 +288,39 @@ html.dark .nav-bar {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ios-page, .fh-bottom-nav, .fh-v-popover, .acc-wrap, button {
+  .ios-page, .ios-msg, .fh-bottom-nav, .fh-v-backdrop, .fh-v-sheet, .acc-wrap, .orb-wave, .orb-wave-back, .orb-fill, button {
     animation: none !important;
     transition: none !important;
   }
 }
 
+/* Gemini-style full-width Coach prose & crisp compact 6-column table */
 .coach-md table {
   width: 100%;
   border-collapse: collapse;
-  margin: 8px 0;
-  font-size: 12px;
+  margin: 10px 0;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+  table-layout: auto;
 }
 .coach-md th, .coach-md td {
   border-bottom: 1px solid var(--border);
-  padding: 5px 6px;
+  padding: 7px 4px;
+  text-align: right;
+  white-space: nowrap;
+}
+.coach-md th:first-child, .coach-md td:first-child {
   text-align: left;
+  white-space: normal;
+  padding-right: 8px;
 }
 .coach-md th {
-  color: var(--amber);
+  color: var(--muted);
   font-weight: 700;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.coach-md tr:last-child td {
+  border-bottom: none;
 }

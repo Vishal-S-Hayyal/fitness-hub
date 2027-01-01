@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, Check, Send } from "lucide-react";
+import { Camera, Check, Send, Sparkles } from "lucide-react";
 import { apiFetch } from "../lib/api";
 
 interface ChatMsg {
@@ -11,15 +11,37 @@ interface ChatMsg {
   confirmed?: number;
 }
 
+function renderInline(text: string): React.ReactNode[] {
+  // Parse **bold**, *italic*, and `code` cleanly without HTML injection
+  const tokens = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g);
+  return tokens.map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={i} className="font-semibold text-[var(--text)]">{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return <em key={i} className="italic text-[var(--muted)]">{part.slice(1, -1)}</em>;
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code key={i} className="px-1.5 py-0.5 rounded bg-[var(--surface-2)] text-[12.5px] font-mono">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
 function renderSimpleMarkdown(md: string) {
-  // Minimal safe table + bold + newline renderer (no raw HTML injection!)
   const lines = md.split("\n");
   const blocks: React.ReactNode[] = [];
   let tableBuf: string[] = [];
 
   const flushTable = (key: number) => {
     if (tableBuf.length < 2) {
-      tableBuf.forEach((l, i) => blocks.push(<p key={`p-${key}-${i}`} className="text-[14px] leading-relaxed">{l}</p>));
+      tableBuf.forEach((l, i) =>
+        blocks.push(<p key={`p-${key}-${i}`} className="text-[15px] leading-relaxed">{renderInline(l)}</p>)
+      );
       tableBuf = [];
       return;
     }
@@ -28,17 +50,20 @@ function renderSimpleMarkdown(md: string) {
       .map((l) => l.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
     const [head, ...body] = rows;
     blocks.push(
-      <div key={`t-${key}`} className="overflow-x-auto">
-        <table className="text-[13px]">
+      <div key={`t-${key}`} className="overflow-x-auto -mx-1 px-1">
+        <table>
           <thead>
-            <tr>{head.map((h, i) => <th key={i}>{h}</th>)}</tr>
+            <tr>{head.map((h, i) => <th key={i}>{renderInline(h)}</th>)}</tr>
           </thead>
           <tbody>
-            {body.map((r, ri) => (
-              <tr key={ri} className={r[0]?.toUpperCase().includes("TOTAL") ? "font-bold text-[var(--accent)]" : ""}>
-                {r.map((c, ci) => <td key={ci}>{c}</td>)}
-              </tr>
-            ))}
+            {body.map((r, ri) => {
+              const isTotal = r[0]?.replace(/\*/g, "").toUpperCase().includes("TOTAL");
+              return (
+                <tr key={ri} className={isTotal ? "font-bold text-[var(--teal)] bg-[var(--teal-tint)]/60" : ""}>
+                  {r.map((c, ci) => <td key={ci}>{renderInline(c)}</td>)}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -50,17 +75,37 @@ function renderSimpleMarkdown(md: string) {
     const trimmed = line.trim();
     if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
       tableBuf.push(trimmed);
-    } else {
-      if (tableBuf.length) flushTable(idx);
-      if (trimmed) {
-        const formatted = trimmed.split(/(\*\*[^*]+\*\*)/g).map((part, pi) =>
-          part.startsWith("**") && part.endsWith("**")
-            ? <strong key={pi}>{part.slice(2, -2)}</strong>
-            : <span key={pi}>{part}</span>
-        );
-        blocks.push(<p key={`l-${idx}`} className="text-[14px] leading-relaxed">{formatted}</p>);
-      }
+      return;
     }
+    if (tableBuf.length) flushTable(idx);
+    if (!trimmed) return;
+
+    const headingMatch = trimmed.match(/^#{1,4}\s+(.*)$/);
+    if (headingMatch) {
+      blocks.push(
+        <div key={`h-${idx}`} className="text-[14.5px] font-bold tracking-tight pt-2 text-[var(--text)]">
+          {renderInline(headingMatch[1])}
+        </div>
+      );
+      return;
+    }
+
+    const bulletMatch = trimmed.match(/^[-•*]\s+(.*)$/);
+    if (bulletMatch) {
+      blocks.push(
+        <div key={`b-${idx}`} className="flex items-start gap-2 pl-1 text-[15px] leading-relaxed">
+          <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[var(--teal)] shrink-0 opacity-80" />
+          <div className="min-w-0 flex-1">{renderInline(bulletMatch[1])}</div>
+        </div>
+      );
+      return;
+    }
+
+    blocks.push(
+      <p key={`l-${idx}`} className="text-[15px] leading-relaxed">
+        {renderInline(trimmed)}
+      </p>
+    );
   });
   if (tableBuf.length) flushTable(lines.length);
   return <div className="coach-md space-y-2">{blocks}</div>;
@@ -150,18 +195,24 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   };
 
   return (
-    <div className="space-y-3 pb-24">
+    <div className="space-y-4 pb-24">
       {error && (
         <div className="rounded-2xl border border-[var(--rose)]/40 bg-[var(--card)] p-3.5 text-[13px] text-[var(--rose)]">
           {error}
         </div>
       )}
 
-      {/* Chat Messages */}
-      <div className="space-y-3 min-h-[240px]">
+      {/* Gemini-style Conversation Thread */}
+      <div className="space-y-6 min-h-[240px]">
         {messages.length === 0 && !sending && (
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-[14px] text-[var(--muted)] leading-relaxed">
-            Ask anything about your data, or send a meal/water log or photo whenever you want.
+          <div className="pt-12 text-center space-y-2">
+            <div className="w-11 h-11 mx-auto rounded-full inline-flex items-center justify-center" style={{ background: "var(--teal-soft)", color: "var(--teal)" }}>
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div className="text-[18px] font-bold tracking-tight">Ask your coach</div>
+            <p className="text-[14px] text-[var(--muted)] max-w-[260px] mx-auto">
+              Chat naturally about your data, or send a meal log or photo.
+            </p>
           </div>
         )}
         {messages.map((m) => {
@@ -169,24 +220,38 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
           if (m.draft_json) {
             try { draft = JSON.parse(m.draft_json) as Record<string, unknown>; } catch { draft = null; }
           }
+
+          if (m.role === "user") {
+            return (
+              <div key={m.id} className="ios-msg flex justify-end">
+                <div className="max-w-[82%] rounded-3xl rounded-br-md px-4 py-2.5 bg-[var(--card-2)] text-[15px] leading-relaxed text-[var(--text)]">
+                  {m.content}
+                </div>
+              </div>
+            );
+          }
+
           return (
-            <div key={m.id} className={`ios-msg flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-              <div className={`max-w-[90%] rounded-3xl px-4 py-3 border space-y-2.5 ${
-                m.role === "user"
-                  ? "bg-[var(--card-2)] border-[var(--accent)]/40 rounded-br-lg"
-                  : "bg-[var(--card)] border-[var(--border)] rounded-bl-lg"
-              }`}>
+            <div key={m.id} className="ios-msg flex items-start gap-2.5">
+              <div
+                className="w-6 h-6 mt-0.5 rounded-full inline-flex items-center justify-center shrink-0"
+                style={{ background: "var(--teal-soft)", color: "var(--teal)" }}
+                aria-hidden="true"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-3">
                 {renderSimpleMarkdown(m.content)}
                 {draft && (
-                  <div className="rounded-2xl p-3 border border-[var(--accent)]/50 bg-[var(--card-2)] space-y-2">
-                    <div className="text-[13px] font-bold text-[var(--accent)]">
-                      {m.confirmed === 1 ? "Confirmed & Saved ✓" : "Draft Ready — Review & Confirm"}
+                  <div className="rounded-2xl p-3.5 border border-[var(--teal)]/40 bg-[var(--surface)] space-y-2.5">
+                    <div className="text-[13px] font-bold text-[var(--teal)]">
+                      {m.confirmed === 1 ? "Confirmed & Saved ✓" : "Ready to log — confirm?"}
                     </div>
                     {m.confirmed !== 1 && (
                       <button
                         disabled={confirmingId === m.id}
                         onClick={() => confirmDraft(m.id)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] text-[#04140e] text-[13px] font-bold cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--teal)] text-[#04140e] text-[13px] font-bold cursor-pointer disabled:opacity-50 border-0"
                       >
                         <Check className="w-4 h-4" />
                         {confirmingId === m.id ? "Saving…" : "Confirm & Save"}
@@ -199,10 +264,14 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
           );
         })}
         {sending && (
-          <div className="ios-msg flex justify-start">
-            <div className="rounded-3xl rounded-bl-lg px-4 py-3 border border-[var(--border)] bg-[var(--card)] text-[14px] text-[var(--muted)] animate-pulse">
-              Thinking…
+          <div className="ios-msg flex items-center gap-2.5">
+            <div
+              className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 animate-pulse"
+              style={{ background: "var(--teal-soft)", color: "var(--teal)" }}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
             </div>
+            <span className="text-[14.5px] text-[var(--muted)] animate-pulse">Thinking…</span>
           </div>
         )}
         <div ref={endRef} />

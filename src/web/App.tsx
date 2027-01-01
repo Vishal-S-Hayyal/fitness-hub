@@ -138,7 +138,27 @@ export default function App() {
       .catch(() => {});
   }, [auth.authenticated, refreshTick]);
 
-  // Direction-locked floating nav + V popover auto-minimize on scroll
+  // Native sheet behavior: lock body scroll, handle Escape, and close on browser/hardware Back
+  useEffect(() => {
+    if (!vOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeVProfile();
+    };
+    const onPop = () => {
+      setVOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("popstate", onPop);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("popstate", onPop);
+    };
+  }, [vOpen]);
+
+  // Direction-locked floating nav
   useEffect(() => {
     let raf = false;
     const onScroll = () => {
@@ -147,9 +167,6 @@ export default function App() {
       requestAnimationFrame(() => {
         raf = false;
         const y = Math.max(0, window.scrollY);
-        if (vOpen && Date.now() - vOpenedAtRef.current > 180 && Math.abs(y - vOpenYRef.current) > 48) {
-          setVOpen(false);
-        }
         const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         const dy = y - navLastYRef.current;
         const atBottom = maxY > 40 && y >= maxY - 36;
@@ -165,7 +182,7 @@ export default function App() {
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [vOpen]);
+  }, []);
 
   const navigate = (next: Route, sectionId?: string) => {
     if (vOpen) setVOpen(false);
@@ -196,11 +213,22 @@ export default function App() {
     setVSel(sub);
     vOpenYRef.current = Math.max(0, window.scrollY);
     vOpenedAtRef.current = Date.now();
-    setVOpen(true);
+    if (!vOpen) {
+      window.history.pushState({ ...(window.history.state || {}), fhVSheet: true }, "");
+      setVOpen(true);
+    }
+  };
+
+  const closeVProfile = () => {
+    if (!vOpen) return;
+    setVOpen(false);
+    if (window.history.state?.fhVSheet) {
+      window.history.back();
+    }
   };
 
   const toggleVProfile = () => {
-    if (vOpen) setVOpen(false);
+    if (vOpen) closeVProfile();
     else openVProfile("hrv");
   };
 
@@ -405,18 +433,35 @@ export default function App() {
         </div>
       </header>
 
-      {/* Non-blocking V Profile & Vitals Popover (shrinks into V badge) */}
-      <div className={`fh-v-popover fixed left-1/2 top-16 w-full max-w-md px-3.5 z-40 pointer-events-none ${vOpen ? "" : "v-closed"}`}>
-        <div className="fh-v-popover-inner fh-card rounded-3xl p-4 space-y-3 shadow-2xl pointer-events-auto">
+      {/* Native Modal Bottom Sheet for V Profile & Vitals */}
+      <div
+        className={`fh-v-backdrop ${vOpen ? "" : "v-closed"}`}
+        onClick={closeVProfile}
+        aria-hidden={!vOpen}
+      >
+        <div
+          className="fh-v-sheet space-y-3.5"
+          onClick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-modal="true"
+          aria-label="V Profile Vitals and Body"
+        >
+          {/* Sheet Drag Handle */}
+          <div className="flex justify-center pt-1 pb-0.5">
+            <div className="w-10 h-1 rounded-full" style={{ background: "var(--border)" }} />
+          </div>
           <div className="flex items-center justify-between">
             <div>
-              <div className="font-bold text-[15px]">V Profile · Vitals &amp; Body</div>
-              <div className="text-[12px] font-bold" style={{ color: outOfRangeCount > 0 ? "var(--rose)" : "var(--teal)" }}>
+              <div className="font-bold text-[17px] tracking-tight">Vitals &amp; Body</div>
+              <div className="text-[12.5px] font-semibold" style={{ color: outOfRangeCount > 0 ? "var(--rose)" : "var(--teal)" }}>
                 {outOfRangeCount > 0 ? `${outOfRangeCount} of 5 out of range` : "All 5 vitals in range ✓"}
               </div>
             </div>
-            <button onClick={() => setVOpen(false)} className="text-[13px] text-[var(--muted)] font-bold cursor-pointer bg-transparent border-0 px-2 py-1">
-              Close
+            <button
+              onClick={closeVProfile}
+              className="px-3.5 py-1.5 rounded-full fh-soft text-[13px] text-[var(--muted)] font-semibold cursor-pointer border-0"
+            >
+              Done
             </button>
           </div>
           <div className="grid grid-cols-5 gap-1.5 text-center text-[12px]">

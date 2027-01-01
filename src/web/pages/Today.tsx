@@ -426,20 +426,30 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
             <button key={o.id} onClick={() => onNavigate(o.route, o.id === "steps" ? "steps" : o.id === "zone" ? "zone" : "calories")} className="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
               <div className={`orb-shell ${halo ? "over-halo" : ""}`} style={{ boxShadow: `0 10px 22px ${glow}, var(--well-shadow)` }}>
                 <div className="icon-layer"><OrbIcon id={o.id} fill="var(--empty-icon)" /></div>
-                <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: `${fillPct}%`, overflow: "hidden", background: `linear-gradient(180deg,${c1} 0%,${c2} 100%)`, transition: "height .45s ease-out" }}>
-                  <div className="icon-layer"><OrbIcon id={o.id} fill="#ffffff" /></div>
+                <div className="orb-fill" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: `${fillPct}%`, background: `linear-gradient(180deg,${c1} 0%,${c2} 100%)` }}>
+                  {fillPct > 3 && fillPct < 98 && (
+                    <>
+                      <svg className="orb-wave-back" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+                        <path d="M0 6 Q 25 0, 50 6 T 100 6 T 150 6 T 200 6 V 12 H 0 Z" fill={c1} />
+                      </svg>
+                      <svg className="orb-wave" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
+                        <path d="M0 6 Q 25 11, 50 6 T 100 6 T 150 6 T 200 6 V 12 H 0 Z" fill={c1} />
+                        <path d="M0 6 Q 25 11, 50 6 T 100 6 T 150 6 T 200 6" fill="none" stroke="rgba(255,255,255,0.52)" strokeWidth="1.4" />
+                      </svg>
+                    </>
+                  )}
+                  <div style={{ position: "absolute", inset: 0, overflow: "hidden" }}>
+                    <div className="icon-layer"><OrbIcon id={o.id} fill="#ffffff" /></div>
+                  </div>
                 </div>
-                {fillPct > 2 && fillPct < 98 && (
-                  <div style={{ position: "absolute", left: 0, right: 0, bottom: `${fillPct}%`, height: "1.5px", background: "rgba(255,255,255,0.62)", pointerEvents: "none" }} />
-                )}
                 <div className="absolute inset-0 rounded-full orb-shine" />
                 <div className="absolute inset-0 rounded-full orb-rim" />
               </div>
               <div className="text-center leading-tight">
                 <div className="text-[16px] font-extrabold tabular">
-                  {o.disp} <span className="text-[12.5px] font-bold" style={{ color: txtCol }}>{o.noCap ? "flex" : `${rawPct}%`}</span>
+                  {o.disp} <span className="text-[12px] font-bold" style={{ color: txtCol }}>{o.noCap ? "open" : `${rawPct}%`}</span>
                 </div>
-                <div className="text-[11.5px] font-semibold text-[var(--muted)]">{o.label} · {o.sub}</div>
+                <div className="text-[12px] font-medium text-[var(--muted)]">{o.label} · {o.sub}</div>
               </div>
             </button>
           );
@@ -480,8 +490,8 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
             <span className="absolute text-[13px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore ?? "—"}</span>
           </div>
           <div className="min-w-0">
-            <div className="text-[13px] font-bold truncate">Readiness ›</div>
-            <div className="text-[12.5px] text-[var(--muted)] truncate">{data?.readiness ? `${readyLabel} · ${data.readiness.data_coverage_pct}%` : (data?.vitals?.hrv_ms ? `HRV ${data.vitals.hrv_ms} ms` : "Open view")}</div>
+            <div className="text-[13.5px] font-bold truncate">Readiness ›</div>
+            <div className="text-[12px] text-[var(--muted)] truncate">{data?.readiness ? readyLabel : (data?.vitals?.hrv_ms ? `HRV ${data.vitals.hrv_ms} ms` : "Open view")}</div>
           </div>
         </button>
         <button onClick={() => onNavigate("/diet", "metabolic")} className="fh-soft rounded-2xl p-3 flex items-center gap-2.5 text-left cursor-pointer border-0">
@@ -490,8 +500,8 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
             <span className="absolute text-[13px] font-black tabular" style={{ color: "var(--teal)" }}>{metScore}</span>
           </div>
           <div className="min-w-0">
-            <div className="text-[13px] font-bold truncate">Metabolic ›</div>
-            <div className="text-[12.5px] text-[var(--muted)] truncate">{fiberG > 0 ? `${Math.round(fiberG)}g fiber` : "Index 0–100"}</div>
+            <div className="text-[13.5px] font-bold truncate">Metabolic ›</div>
+            <div className="text-[12px] text-[var(--muted)] truncate">{fiberG > 0 ? `${Math.round(fiberG)}g fiber` : "Index 0–100"}</div>
           </div>
         </button>
       </div>
@@ -500,8 +510,8 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
       <div className="grid grid-cols-2 gap-3">
         <button onClick={() => onNavigate("/diet", "calories")} className="fh-card rounded-3xl p-3.5 flex flex-col justify-between gap-2 min-h-[212px] text-left cursor-pointer">
           <div className="flex items-center justify-between text-[12px] w-full">
-            <span className="font-bold">{hometown ? "Energy Balance" : "Cut Meter"}</span>
-            <span className="text-[12.5px] font-semibold text-[var(--muted)]">{hometown ? "flex ›" : "tgt −700 ›"}</span>
+            <span className="font-bold">{hometown ? "Balance" : "Cut Meter"}</span>
+            <span className="text-[12px] font-semibold text-[var(--muted)]">{hometown ? "open ›" : "tgt −700 ›"}</span>
           </div>
           <div className="relative flex flex-col items-center w-full">
             <svg viewBox="0 0 120 70" className="w-full max-w-[132px]">
@@ -518,14 +528,14 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
                 stroke={hometown ? "url(#cutGrad)" : (net <= 0 ? "url(#cutGrad)" : "var(--rose)")}
                 strokeWidth="10"
                 strokeLinecap="round"
-                strokeDasharray={`${(hometown ? arcLen * 0.55 : (net <= 0 ? arcLen * cutFrac : arcLen)).toFixed(1)} ${arcLen.toFixed(1)}`}
+                strokeDasharray={`${(hometown ? arcLen * cutFrac : (net <= 0 ? arcLen * cutFrac : arcLen)).toFixed(1)} ${arcLen.toFixed(1)}`}
               />
             </svg>
             <div className="absolute bottom-0 text-center leading-none">
-              <div className="text-[20px] font-extrabold tabular" style={{ color: hometown ? "var(--teal)" : (net <= 0 ? "var(--green)" : "var(--rose)") }}>
-                {hometown ? "Flex" : (net <= 0 ? `−${Math.abs(net)}` : `+${net}`)}
+              <div className="text-[19px] font-extrabold tabular" style={{ color: hometown ? "var(--teal)" : (net <= 0 ? "var(--green)" : "var(--rose)") }}>
+                {net <= 0 ? `−${Math.abs(net).toLocaleString()}` : `+${net.toLocaleString()}`}
               </div>
-              <div className="text-[12.5px] text-[var(--muted)] mt-0.5">{hometown ? "no deficit cap" : (net <= 0 ? "kcal deficit" : "kcal surplus")}</div>
+              <div className="text-[12px] text-[var(--muted)] mt-0.5">{hometown ? "no deficit cap" : (net <= 0 ? "kcal deficit" : "kcal surplus")}</div>
             </div>
           </div>
           <div className="flex justify-between text-[12.5px] tabular pt-1.5 border-t w-full" style={{ borderColor: "var(--border)" }}>
@@ -534,7 +544,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
           </div>
           <div className="text-[12.5px] font-semibold flex justify-between w-full">
             <span style={{ color: "var(--teal)" }}>Protein</span>
-            <span className="tabular text-[var(--muted)]">{hometown ? `${prot}g flex` : `${prot} / ${protGoal}g`}</span>
+            <span className="tabular text-[var(--muted)]">{hometown ? `${prot}g · no min` : `${prot} / ${protGoal}g`}</span>
           </div>
         </button>
 
