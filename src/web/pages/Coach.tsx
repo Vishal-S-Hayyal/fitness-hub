@@ -150,11 +150,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   };
 
   return (
-    <div className="space-y-4">
-      <p className="text-[13px] text-[var(--muted)]">
-        Grounded in your live D1 history · meals, water &amp; plan edits with 1-tap confirm.
-      </p>
-
+    <div className="space-y-3 pb-24">
       {error && (
         <div className="rounded-2xl border border-[var(--rose)]/40 bg-[var(--card)] p-3.5 text-[13px] text-[var(--rose)]">
           {error}
@@ -162,10 +158,10 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
       )}
 
       {/* Chat Messages */}
-      <div className="space-y-3 min-h-[280px]">
+      <div className="space-y-3 min-h-[240px]">
         {messages.length === 0 && !sending && (
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-[14px] text-[var(--muted)] leading-relaxed">
-            Ask anything about your health data, log meals or water, or tap the camera button to upload a <strong>Choix Bowl / menu photo</strong>. I'll wait for your confirmation before saving anything.
+            Ask anything about your data, or send a meal/water log or photo whenever you want.
           </div>
         )}
         {messages.map((m) => {
@@ -174,15 +170,15 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
             try { draft = JSON.parse(m.draft_json) as Record<string, unknown>; } catch { draft = null; }
           }
           return (
-            <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-              <div className={`max-w-[92%] rounded-2xl p-4 border space-y-2.5 ${
+            <div key={m.id} className={`ios-msg flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+              <div className={`max-w-[90%] rounded-3xl px-4 py-3 border space-y-2.5 ${
                 m.role === "user"
-                  ? "bg-[var(--card-2)] border-[var(--accent)]/40"
-                  : "bg-[var(--card)] border-[var(--border)]"
+                  ? "bg-[var(--card-2)] border-[var(--accent)]/40 rounded-br-lg"
+                  : "bg-[var(--card)] border-[var(--border)] rounded-bl-lg"
               }`}>
                 {renderSimpleMarkdown(m.content)}
                 {draft && (
-                  <div className="rounded-xl p-3 border border-[var(--accent)]/50 bg-[var(--card-2)] space-y-2">
+                  <div className="rounded-2xl p-3 border border-[var(--accent)]/50 bg-[var(--card-2)] space-y-2">
                     <div className="text-[13px] font-bold text-[var(--accent)]">
                       {m.confirmed === 1 ? "Confirmed & Saved ✓" : "Draft Ready — Review & Confirm"}
                     </div>
@@ -190,10 +186,10 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
                       <button
                         disabled={confirmingId === m.id}
                         onClick={() => confirmDraft(m.id)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-[#04140e] text-[13px] font-bold cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] text-[#04140e] text-[13px] font-bold cursor-pointer disabled:opacity-50"
                       >
                         <Check className="w-4 h-4" />
-                        {confirmingId === m.id ? "Saving…" : "Confirm & Save to Google Health + D1"}
+                        {confirmingId === m.id ? "Saving…" : "Confirm & Save"}
                       </button>
                     )}
                   </div>
@@ -203,17 +199,23 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
           );
         })}
         {sending && (
-          <div className="flex justify-start">
-            <div className="rounded-2xl px-4 py-3 border border-[var(--border)] bg-[var(--card)] text-[14px] text-[var(--muted)] animate-pulse">
-              Coach is thinking…
+          <div className="ios-msg flex justify-start">
+            <div className="rounded-3xl rounded-bl-lg px-4 py-3 border border-[var(--border)] bg-[var(--card)] text-[14px] text-[var(--muted)] animate-pulse">
+              Thinking…
             </div>
           </div>
         )}
         <div ref={endRef} />
       </div>
 
-      {/* Composer */}
-      <div className="sticky bottom-[74px] bg-[var(--bg)]/95 backdrop-blur pt-2 pb-1 space-y-1.5">
+      {/* Fixed Opaque Composer docked cleanly above Bottom Tab Bar (zero overlap!) */}
+      <div
+        className="fixed left-1/2 -translate-x-1/2 w-full max-w-md z-20 px-3 py-2.5 border-t border-[var(--border)] space-y-1.5"
+        style={{
+          bottom: "calc(62px + env(safe-area-inset-bottom, 0px))",
+          background: "var(--bg)"
+        }}
+      >
         {img && (
           <div className="text-[13px] px-3 py-1.5 rounded-xl bg-[var(--card)] border border-[var(--accent)]/40 flex items-center justify-between">
             <span className="truncate">Photo attached: {img.name}</span>
@@ -225,8 +227,8 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="w-11 h-11 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--accent)] inline-flex items-center justify-center shrink-0 cursor-pointer"
-            title="Attach Choix / Meal Photo"
+            className="w-11 h-11 rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--accent)] inline-flex items-center justify-center shrink-0 cursor-pointer"
+            title="Attach Photo"
           >
             <Camera className="w-5 h-5" />
           </button>
@@ -235,12 +237,12 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             placeholder="Message coach…"
-            className="flex-1 h-11 px-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[14px]"
+            className="flex-1 h-11 px-4 rounded-full border border-[var(--border)] bg-[var(--card)] text-[14px] focus:outline-none focus:border-[var(--accent)]"
           />
           <button
             onClick={send}
             disabled={sending || !input.trim()}
-            className="w-11 h-11 rounded-2xl bg-[var(--accent)] text-[#04140e] inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
+            className="w-11 h-11 rounded-full bg-[var(--accent)] text-[#04140e] inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
           >
             <Send className="w-5 h-5" />
           </button>

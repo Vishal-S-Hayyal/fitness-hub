@@ -130,6 +130,14 @@ button:active {
   animation: iosPageIn 0.18s ease-out both;
 }
 
+@keyframes iosMsgIn {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.ios-msg {
+  animation: iosMsgIn 0.22s var(--ios-ease) both;
+}
+
 /* Solid Rising-Fill 3D Icon Orbs */
 .orb-shell {
   width: 96px;

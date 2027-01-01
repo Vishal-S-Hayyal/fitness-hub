@@ -536,7 +536,7 @@ export default function App() {
       </main>
 
       {/* Native Docked Android / iOS Bottom Tab Bar */}
-      <nav className={`fh-bottom-nav nav-bar ${navHidden ? "nav-hide" : ""}`} aria-label="Main navigation">
+      <nav className={`fh-bottom-nav nav-bar ${navHidden && route !== "/coach" ? "nav-hide" : ""}`} aria-label="Main navigation">
         <div
           className="grid grid-cols-5 items-center px-1 pt-2"
           style={{ paddingBottom: "calc(8px + env(safe-area-inset-bottom, 0px))" }}
