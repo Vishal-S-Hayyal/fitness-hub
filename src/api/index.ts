@@ -22,7 +22,7 @@ import {
   safeReplaceMealLog
 } from "./health-client";
 import { runIncrementalSync } from "./sync";
-import { askCoach, findDuplicateMealMatch, readCoachMemory, type CoachDraft } from "./coach";
+import { askCoach, findDuplicateMealMatch, readCoachMemory, transcribeAudio, type CoachDraft } from "./coach";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -589,6 +589,17 @@ app.post("/api/coach/reset", async (c) => {
   await c.env.DB.prepare("DELETE FROM chat_messages").run();
   await c.env.DB.prepare("DELETE FROM coach_memory").run().catch(() => {});
   return c.json({ reset: true });
+});
+
+app.post("/api/coach/transcribe", async (c) => {
+  const body = z.object({
+    audioBase64: z.string().min(1).max(8_000_000),
+    mimeType: z.string().max(100).optional()
+  }).safeParse(await c.req.json());
+  if (!body.success) return c.json({ error: body.error.flatten() }, 400);
+
+  const out = await transcribeAudio(c.env, body.data.audioBase64, body.data.mimeType || "audio/webm");
+  return c.json(out);
 });
 
 app.post("/api/coach/chat", async (c) => {

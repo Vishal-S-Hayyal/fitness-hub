@@ -1129,3 +1129,79 @@ TOOLS:
   };
 }
 
+export async function transcribeAudio(
+  env: Env,
+  audioBase64: string,
+  mimeType = "audio/webm"
+): Promise<{ text: string; modelUsed?: string }> {
+  const rawEnv = env as unknown as Record<string, string | undefined>;
+  const apiKey = (env.GEMINI_API_KEY || rawEnv.GEMINI_API_key || "").trim();
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY is not configured on this Worker.");
+  }
+
+  // Strip any codec parameter (e.g. "audio/webm;codecs=opus" -> "audio/webm") for broad Gemini API compatibility
+  const cleanMime = String(mimeType || "audio/webm").split(";")[0].trim().toLowerCase() || "audio/webm";
+  const sttModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-helium"];
+  let lastStatus = 0;
+
+  for (let i = 0; i < sttModels.length; i++) {
+    const model = sttModels[i];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    let resp: Response;
+    try {
+      resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15_000),
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: "Transcribe this audio accurately and verbatim. It may contain English, Hindi, Hinglish, Indian food names, weights, or fitness terms. Output ONLY the plain transcribed text with no quotes, markdown, or commentary. If silent or unintelligible, output an empty string."
+                },
+                {
+                  inlineData: {
+                    mimeType: cleanMime,
+                    data: audioBase64
+                  }
+                }
+              ]
+            }
+          ],
+          generationConfig: {
+            maxOutputTokens: 512,
+            temperature: 0
+          }
+        })
+      });
+    } catch (err) {
+      lastStatus = 504;
+      logJson("warn", "gemini_stt_timeout", { model, error: String(err).slice(0, 160) });
+      continue;
+    }
+
+    if (resp.ok) {
+      const json = (await resp.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const text = (json.candidates?.[0]?.content?.parts || [])
+        .map((p) => p.text || "")
+        .join("")
+        .trim();
+      return { text, modelUsed: model };
+    }
+
+    lastStatus = resp.status;
+    const body = await resp.text().catch(() => "");
+    logJson("warn", "gemini_stt_error", { model, status: resp.status, body: body.slice(0, 220) });
+    if (resp.status !== 429 && resp.status !== 503 && resp.status !== 404 && resp.status < 500) {
+      break;
+    }
+  }
+
+  throw new Error(`Audio transcription failed (HTTP ${lastStatus || 500}).`);
+}
+

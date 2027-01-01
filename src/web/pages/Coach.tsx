@@ -604,6 +604,8 @@ export default function CoachPage({
   const [img, setImg] = useState<{ base64: string; mimeType: string; name: string; dataUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
   const [liveMeals, setLiveMeals] = useState<Array<{
     id: string; date: string; start_time: string; end_time: string;
     meal_type: string; meal_name: string; calories_kcal: number;
@@ -622,10 +624,11 @@ export default function CoachPage({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const initialScrolledRef = useRef(false);
-  const recRef = useRef<{ stop: () => void } | null>(null);
-  const wantListeningRef = useRef(false);
-  const restartTimerRef = useRef<number | null>(null);
-  const voiceBaseRef = useRef("");
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<number | null>(null);
+  const cancelRecRef = useRef(false);
   const pollRef = useRef<number | null>(null);
 
   const PENDING_KEY = "fh_coach_pending_at";
@@ -769,15 +772,32 @@ export default function CoachPage({
       })
       .catch((e) => setError(formatCoachError(e, "Failed to load chat")));
   };
-  const stopMic = () => {
-    wantListeningRef.current = false;
-    if (restartTimerRef.current !== null) {
-      window.clearTimeout(restartTimerRef.current);
-      restartTimerRef.current = null;
+  const clearRecTimer = () => {
+    if (recTimerRef.current !== null) {
+      window.clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
     }
-    try { recRef.current?.stop(); } catch { /* ignore */ }
-    recRef.current = null;
+  };
+
+  const releaseMicStream = () => {
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+  };
+
+  const stopMic = (cancel = false) => {
+    cancelRecRef.current = cancel;
+    clearRecTimer();
+    const rec = mediaRecRef.current;
+    if (rec && rec.state !== "inactive") {
+      try { rec.stop(); } catch { /* ignore */ }
+    } else {
+      releaseMicStream();
+    }
+    mediaRecRef.current = null;
     setListening(false);
+    setRecSeconds(0);
   };
 
   useEffect(() => {
@@ -785,7 +805,7 @@ export default function CoachPage({
     load(true);
     const onResume = () => {
       if (document.visibilityState && document.visibilityState !== "visible") {
-        stopMic();
+        stopMic(true);
         return;
       }
       load(false);
@@ -794,7 +814,7 @@ export default function CoachPage({
     window.addEventListener("focus", onResume);
     return () => {
       stopPolling();
-      stopMic();
+      stopMic(true);
       if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
       onTypingChange?.(false);
       document.removeEventListener("visibilitychange", onResume);
@@ -805,106 +825,84 @@ export default function CoachPage({
     if (sending) scrollToBottom(false);
   }, [sending]);
 
-  const startRecognitionSession = () => {
-    const w = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        continuous: boolean;
-        onresult: ((ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
-        onerror: ((ev: { error?: string }) => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        continuous: boolean;
-        onresult: ((ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
-        onerror: ((ev: { error?: string }) => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-    };
-    const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!SR) {
-      wantListeningRef.current = false;
-      setListening(false);
-      setError("Voice input isn't supported in this browser. Try Chrome on Android or desktop.");
+  const startRecording = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("Audio recording isn't supported in this browser.");
       return;
     }
-
-    const rec = new SR();
-    rec.lang = "en-IN";
-    rec.interimResults = true;
-    rec.continuous = true;
-    let sessionFinal = "";
-
-    rec.onresult = (ev) => {
-      let finalTxt = "";
-      let interimTxt = "";
-      for (let i = 0; i < ev.results.length; i++) {
-        const res = ev.results[i];
-        const t = res[0]?.transcript || "";
-        if (res.isFinal) finalTxt += t;
-        else interimTxt += t;
-      }
-      sessionFinal = finalTxt;
-      setInput(`${voiceBaseRef.current}${finalTxt}${interimTxt}`.trimStart());
-    };
-
-    rec.onerror = (ev) => {
-      if (ev.error === "not-allowed" || ev.error === "service-not-allowed" || ev.error === "audio-capture") {
-        wantListeningRef.current = false;
-        setListening(false);
-        setError(
-          ev.error === "not-allowed"
-            ? "Microphone permission denied. Allow mic access in browser settings."
-            : `Voice error: ${ev.error}`
-        );
-      }
-      // For "no-speech" / "network" / "aborted", onend will auto-restart if still listening
-    };
-
-    rec.onend = () => {
-      if (sessionFinal) {
-        voiceBaseRef.current = `${voiceBaseRef.current}${sessionFinal}`.trim() + " ";
-      }
-      recRef.current = null;
-      if (wantListeningRef.current && (!document.visibilityState || document.visibilityState === "visible")) {
-        restartTimerRef.current = window.setTimeout(() => {
-          restartTimerRef.current = null;
-          if (wantListeningRef.current && (!document.visibilityState || document.visibilityState === "visible")) {
-            startRecognitionSession();
-          }
-        }, 120);
-      } else {
-        setListening(false);
-      }
-    };
-
-    recRef.current = rec;
+    setError(null);
+    cancelRecRef.current = false;
+    audioChunksRef.current = [];
     try {
-      rec.start();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const mimeCandidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+      const chosenMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+      const rec = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+
+      rec.onstop = async () => {
+        const wasCancelled = cancelRecRef.current;
+        const mimeType = rec.mimeType || chosenMime || "audio/webm";
+        const chunks = [...audioChunksRef.current];
+        audioChunksRef.current = [];
+        releaseMicStream();
+
+        if (wasCancelled || chunks.length === 0) return;
+        const blob = new Blob(chunks, { type: mimeType });
+        if (blob.size < 400) return;
+
+        setTranscribing(true);
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ""));
+            reader.onerror = () => reject(new Error("Could not read audio clip."));
+            reader.readAsDataURL(blob);
+          });
+          const audioBase64 = dataUrl.split(",")[1] || "";
+          if (!audioBase64) throw new Error("Empty audio recording.");
+          const res = await apiFetch<{ text: string; modelUsed?: string }>("/api/coach/transcribe", {
+            method: "POST",
+            body: JSON.stringify({ audioBase64, mimeType })
+          });
+          const transcript = (res.text || "").trim();
+          if (transcript) {
+            setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+          } else {
+            setError("Didn't catch any speech — try speaking a bit closer to the mic.");
+          }
+        } catch (err) {
+          setError(formatCoachError(err, "Transcription failed"));
+        } finally {
+          setTranscribing(false);
+        }
+      };
+
+      mediaRecRef.current = rec;
+      rec.start(250);
       setListening(true);
+      setRecSeconds(0);
+      recTimerRef.current = window.setInterval(() => {
+        setRecSeconds((s) => s + 1);
+      }, 1000);
     } catch {
-      wantListeningRef.current = false;
+      releaseMicStream();
       setListening(false);
-      setError("Could not start microphone.");
+      setError("Microphone permission denied. Allow mic access in browser settings.");
     }
   };
 
   const toggleMic = () => {
-    if (wantListeningRef.current || listening) {
-      stopMic();
+    if (transcribing) return;
+    if (listening) {
+      stopMic(false);
       return;
     }
-    setError(null);
-    voiceBaseRef.current = input.trim() ? `${input.trim()} ` : "";
-    wantListeningRef.current = true;
-    startRecognitionSession();
+    void startRecording();
   };
 
   const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1243,7 +1241,13 @@ export default function CoachPage({
                 send();
               }
             }}
-            placeholder={listening ? "Listening continuously… tap mic to stop" : "Ask coach, log a meal, or delete one…"}
+            placeholder={
+              transcribing
+                ? "Transcribing with Gemini…"
+                : listening
+                ? `Recording ${Math.floor(recSeconds / 60)}:${String(recSeconds % 60).padStart(2, "0")}… tap Stop when done`
+                : "Ask coach, log a meal, or delete one…"
+            }
             className="w-full resize-none bg-transparent text-[15px] leading-snug text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none overflow-y-auto"
             style={{ minHeight: 28, maxHeight: 168 }}
           />
@@ -1328,17 +1332,29 @@ export default function CoachPage({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                disabled={transcribing}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={toggleMic}
-                className={`h-9 rounded-full inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer border-0 transition-all ${
+                className={`h-9 rounded-full inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer border-0 transition-all disabled:opacity-50 ${
                   listening
-                    ? "px-3 bg-[var(--rose)] text-white animate-pulse text-[12px] font-bold"
+                    ? "px-3 bg-[var(--rose)] text-white animate-pulse text-[12px] font-bold tabular"
+                    : transcribing
+                    ? "px-3 bg-[var(--surface-2)] text-[var(--teal)] text-[11.5px] font-bold"
                     : "w-9 bg-transparent hover:bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)]"
                 }`}
-                title={listening ? "Stop listening" : "Voice input (continuous)"}
-                aria-label={listening ? "Stop voice input" : "Start continuous voice input"}
+                title={transcribing ? "Transcribing…" : listening ? "Stop & transcribe" : "Voice input (Gemini Audio)"}
+                aria-label={transcribing ? "Transcribing audio" : listening ? "Stop recording and transcribe" : "Record voice message"}
               >
-                {listening ? <><MicOff className="w-4 h-4" /> Stop</> : <Mic className="w-4.5 h-4.5" />}
+                {transcribing ? (
+                  "…"
+                ) : listening ? (
+                  <>
+                    <MicOff className="w-4 h-4" />
+                    {Math.floor(recSeconds / 60)}:{String(recSeconds % 60).padStart(2, "0")}
+                  </>
+                ) : (
+                  <Mic className="w-4.5 h-4.5" />
+                )}
               </button>
               <button
                 type="button"
