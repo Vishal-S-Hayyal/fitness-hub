@@ -35,6 +35,7 @@ export interface CoachResponse {
   reply: string;
   draft: CoachDraft | null;
   usedFallback: boolean;
+  modelUsed?: string;
   messageId: number;
 }
 
@@ -455,6 +456,8 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
   let draft: CoachDraft | null = null;
   let usedFallback = false;
 
+  let modelUsed: string | undefined;
+
   if (!env.GEMINI_API_KEY) {
     usedFallback = true;
     const cal = Number(todayScore?.calories_in || 0);
@@ -477,7 +480,13 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
       `- **14d Baselines:** ${baselines.steps_14d_avg ?? "—"} steps · ${baselines.sleep_min_14d_avg ? `${(baselines.sleep_min_14d_avg / 60).toFixed(1)}h` : "—"} sleep · ${baselines.hrv_14d_avg ?? "—"} ms HRV · ${recentWorkouts.length} workouts\n\n` +
       `Add \`GEMINI_API_KEY\` as an encrypted Secret in **Cloudflare Worker Settings** to enable live Gemini reasoning, meal photo parsing, and 1-tap logging drafts.`;
   } else {
-    const model = env.GEMINI_MODEL || "gemini-2.5-flash";
+    // Automatic fallback chain: if primary hits quota (429), overload (503), or deprecation/404,
+    // transparently retry the next free-tier model without manual Cloudflare changes.
+    const primaryModel = (env.GEMINI_MODEL || "gemini-helium").trim();
+    const modelChain = Array.from(
+      new Set([primaryModel, "gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"])
+    );
+
     const historyContents = history.map((m) => ({
       role: m.role === "assistant" ? "model" : "user",
       parts: [{ text: m.content }]
@@ -488,40 +497,63 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
       userParts.push({ inlineData: { mimeType: imageMimeType, data: imageBase64 } });
     }
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
-    const resp = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [...historyContents, { role: "user", parts: userParts }],
-        generationConfig: {
-          temperature: 0.25,
-          maxOutputTokens: 2048,
-          responseMimeType: "application/json"
-        }
-      })
-    });
+    let lastStatus = 0;
+    let succeeded = false;
 
-    if (!resp.ok) {
-      const errTxt = await resp.text();
-      logJson("error", "gemini_coach_error", { status: resp.status, body: errTxt.slice(0, 300) });
-      usedFallback = true;
-      reply = `AI Coach hit a temporary error (HTTP ${resp.status}). Your D1 snapshot is still safe — try again in a moment.`;
-    } else {
-      const json = (await resp.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const rawText = json.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim() || "";
-      try {
-        const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/, "").trim();
-        const parsed = JSON.parse(cleaned) as { reply?: string; draft?: CoachDraft | null };
-        reply = parsed.reply || rawText;
-        draft = parsed.draft || null;
-      } catch {
-        reply = rawText || "Could not parse AI Coach response.";
-        draft = null;
+    for (let i = 0; i < modelChain.length; i++) {
+      const candidate = modelChain[i];
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [...historyContents, { role: "user", parts: userParts }],
+          generationConfig: {
+            maxOutputTokens: 2048,
+            responseMimeType: "application/json"
+          }
+        })
+      });
+
+      if (resp.ok) {
+        const json = (await resp.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const rawText = json.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim() || "";
+        modelUsed = candidate;
+        succeeded = true;
+        if (i > 0) {
+          logJson("info", "gemini_coach_fallback_ok", { from: primaryModel, to: candidate });
+        }
+        try {
+          const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/, "").trim();
+          const parsed = JSON.parse(cleaned) as { reply?: string; draft?: CoachDraft | null };
+          reply = parsed.reply || rawText;
+          draft = parsed.draft || null;
+        } catch {
+          reply = rawText || "Could not parse AI Coach response.";
+          draft = null;
+        }
+        break;
       }
+
+      lastStatus = resp.status;
+      const errTxt = await resp.text();
+      const shouldFallback = resp.status === 429 || resp.status === 503 || resp.status === 404 || resp.status >= 500;
+      logJson(shouldFallback && i < modelChain.length - 1 ? "warn" : "error", "gemini_coach_error", {
+        model: candidate,
+        status: resp.status,
+        willFallback: shouldFallback && i < modelChain.length - 1,
+        body: errTxt.slice(0, 300)
+      });
+
+      if (!shouldFallback) break;
+    }
+
+    if (!succeeded) {
+      usedFallback = true;
+      reply = `AI Coach hit a temporary error across all fallback models (last HTTP ${lastStatus}). Your D1 snapshot is still safe — try again in a moment.`;
     }
   }
 
@@ -535,6 +567,7 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
     reply,
     draft,
     usedFallback,
+    modelUsed,
     messageId: Number(inserted.meta.last_row_id || 0)
   };
 }

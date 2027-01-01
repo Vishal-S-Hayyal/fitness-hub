@@ -28,7 +28,7 @@
     "crons": ["*/15 * * * *"]
   },
   "vars": {
-    "GEMINI_MODEL": "gemini-2.5-flash"
+    "GEMINI_MODEL": "gemini-helium"
   },
   "observability": {
     "enabled": true,
