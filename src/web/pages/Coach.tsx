@@ -85,24 +85,40 @@ function renderSimpleMarkdown(md: string) {
       const totF = totalRow ? parseNum(totalRow[idxF]) : items.reduce((s, x) => s + x.f, 0);
       const totFib = totalRow && idxFib >= 0 ? parseNum(totalRow[idxFib]) : items.reduce((s, x) => s + x.fib, 0);
 
-      // Smart context detection: Full Day vs Single Meal Breakdown
-      const mdLower = md.toLowerCase();
+      // Smart context detection: Full Day vs Single Meal / Snack Breakdown
+      // Only inspect the text BEFORE the table (never the "Aaj Ka Running Total" footer below it)
+      const tableStartIdx = Math.max(0, key - tableBuf.length);
+      const preamble = lines.slice(0, tableStartIdx).join(" ").toLowerCase();
       const istNow = new Date(Date.now() + 5.5 * 3600 * 1000);
       const weekday = istNow.toLocaleDateString("en-IN", { weekday: "long", timeZone: "UTC" }).toUpperCase();
       const shortDate = istNow.toLocaleDateString("en-IN", { month: "short", day: "numeric", timeZone: "UTC" });
-      const isFullDay =
-        mdLower.includes("full day") ||
-        mdLower.includes("aaj ka") ||
-        mdLower.includes("all meals") ||
-        mdLower.includes("restor") ||
-        items.length >= 5;
-      const mealSlot = mdLower.includes("breakfast")
+      const explicitFullDay =
+        preamble.includes("full day") ||
+        preamble.includes("all meals") ||
+        preamble.includes("day breakdown") ||
+        preamble.includes("day summary") ||
+        preamble.includes("whole day");
+      const explicitSingleMeal =
+        preamble.includes("breakfast") ||
+        preamble.includes("lunch") ||
+        preamble.includes("dinner") ||
+        preamble.includes("snack") ||
+        preamble.includes("pre-workout") ||
+        preamble.includes("post-workout");
+      const isFullDay = explicitFullDay || (!explicitSingleMeal && items.length >= 5);
+
+      const firstTitle = items[0]?.title?.trim() || "";
+      const firstTitleLower = firstTitle.toLowerCase();
+      const looksLikeSnack =
+        preamble.includes("snack") ||
+        /(pakora|pakoda|bhajiya|samosa|chaat|biscuit|cookie|namkeen|chips|chai|coffee|shake|fruit|bar|nuts|makhana)/.test(firstTitleLower);
+      const mealSlot = preamble.includes("breakfast")
         ? "Breakfast"
-        : mdLower.includes("lunch")
+        : preamble.includes("lunch")
         ? "Lunch"
-        : mdLower.includes("dinner")
+        : preamble.includes("dinner")
         ? "Dinner"
-        : mdLower.includes("snack")
+        : looksLikeSnack
         ? "Snack"
         : "Meal";
       const eyebrow = isFullDay
@@ -110,10 +126,12 @@ function renderSimpleMarkdown(md: string) {
         : `${mealSlot.toUpperCase()} BREAKDOWN · ${weekday}`;
       const heading = isFullDay
         ? `Full Day Breakdown · ${shortDate}`
+        : items.length === 1 && firstTitle
+        ? `${firstTitle} · ${shortDate}`
         : `${mealSlot} Macros · ${shortDate}`;
       const subline = isFullDay
-        ? `${items.length} items logged · ${shortDate}`
-        : `${items.length} ${items.length === 1 ? "ingredient" : "ingredients"} · Daily Cut Tracker`;
+        ? `${items.length} ${items.length === 1 ? "item" : "items"} logged · ${shortDate}`
+        : `${items.length} ${items.length === 1 ? "item" : "ingredients"} · ${mealSlot} estimate`;
 
       const fmtG = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}g`;
 
