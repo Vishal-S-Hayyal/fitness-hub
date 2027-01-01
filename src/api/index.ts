@@ -22,7 +22,7 @@ import {
   safeReplaceMealLog
 } from "./health-client";
 import { runIncrementalSync } from "./sync";
-import { askCoach, readCoachMemory, type CoachDraft } from "./coach";
+import { askCoach, findDuplicateMealMatch, readCoachMemory, type CoachDraft } from "./coach";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -629,7 +629,7 @@ app.post("/api/coach/confirm/:messageId", async (c) => {
     return c.json({ error: "Already confirmed or expired." }, 409);
   }
 
-  const body = (await c.req.json().catch(() => ({}))) as { draft?: CoachDraft };
+  const body = (await c.req.json().catch(() => ({}))) as { draft?: CoachDraft; forceDuplicate?: boolean };
   const draft = (body.draft && body.draft.type ? body.draft : JSON.parse(row.draft_json)) as CoachDraft;
   const saved: string[] = [];
   const deletedSnapshots: MealSnapshot[] = [];
@@ -638,6 +638,30 @@ app.post("/api/coach/confirm/:messageId", async (c) => {
 
   try {
     if (draft.type === "logs") {
+      if ((draft.meals || []).length > 0 && !body.forceDuplicate) {
+        const existingRes = await c.env.DB.prepare(
+          "SELECT id, meal_name, calories_kcal FROM nutrition_logs WHERE date = ?"
+        ).bind(today).all<{ id: string; meal_name: string; calories_kcal: number }>();
+        const existingMeals = existingRes.results || [];
+        for (const m of draft.meals || []) {
+          const hit = findDuplicateMealMatch(
+            { mealName: m.mealName, caloriesKcal: m.caloriesKcal },
+            existingMeals
+          );
+          if (hit) {
+            await c.env.DB.prepare("UPDATE chat_messages SET confirmed = 0 WHERE id = ?").bind(messageId).run();
+            return c.json(
+              {
+                error: `Duplicate meal blocked: "${hit.meal_name}" (${hit.calories_kcal} kcal) is already logged today.`,
+                code: "DUPLICATE_MEAL",
+                existing: hit
+              },
+              409
+            );
+          }
+        }
+      }
+
       const tokenRes = await getValidGoogleAccessToken(c.env);
       if ("error" in tokenRes) {
         await c.env.DB.prepare("UPDATE chat_messages SET confirmed = 0 WHERE id = ?").bind(messageId).run();

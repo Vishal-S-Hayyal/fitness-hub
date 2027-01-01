@@ -160,6 +160,63 @@ function fmtDelta(todayVal: number | null | undefined, baseline: number | null, 
   return `${sign}${d}${unit}`;
 }
 
+export interface ExistingMealLike {
+  id: string;
+  meal_name: string;
+  calories_kcal: number;
+}
+
+function normMealName(s: string): string {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function mealTokens(s: string): string[] {
+  const stop = new Set(["the", "and", "with", "for", "deep", "fried", "oily", "bowl", "plate", "cup", "gm", "g", "ml", "of", "in"]);
+  return normMealName(s)
+    .split(" ")
+    .filter((t) => t.length >= 3 && !stop.has(t));
+}
+
+export function findDuplicateMealMatch(
+  candidate: { mealName: string; caloriesKcal: number },
+  existingMeals: ExistingMealLike[]
+): ExistingMealLike | null {
+  const candNorm = normMealName(candidate.mealName);
+  const candTokens = mealTokens(candidate.mealName);
+  const candKcal = Number(candidate.caloriesKcal) || 0;
+  if (!candNorm) return null;
+
+  for (const ex of existingMeals) {
+    const exNorm = normMealName(ex.meal_name);
+    if (!exNorm) continue;
+    const exKcal = Number(ex.calories_kcal) || 0;
+    const kcalDiff = Math.abs(candKcal - exKcal);
+    const kcalTol = Math.max(15, Math.round(Math.max(candKcal, exKcal) * 0.1));
+    if (kcalDiff > kcalTol) continue;
+
+    // Exact or substring match
+    if (candNorm === exNorm) return ex;
+    if (candNorm.length >= 4 && exNorm.length >= 4 && (candNorm.includes(exNorm) || exNorm.includes(candNorm))) {
+      return ex;
+    }
+
+    // Token overlap (>= 75% of shorter token list)
+    const exTokens = mealTokens(ex.meal_name);
+    if (candTokens.length > 0 && exTokens.length > 0) {
+      const exSet = new Set(exTokens);
+      const overlap = candTokens.filter((t) => exSet.has(t)).length;
+      const denom = Math.min(candTokens.length, exTokens.length);
+      if (overlap >= 1 && overlap / denom >= 0.75) return ex;
+    }
+  }
+  return null;
+}
+
 export async function buildCoachContext(env: Env) {
   const ist = getISTParts();
   const today = ist.dateStr;
@@ -822,7 +879,7 @@ SMART LOGGING & CAUTIOUS DELETE RULES:
     }
   }
 
-  // Deterministic server-side safety guard on AI drafts (prevents hallucinated or duplicate deletes)
+  // Deterministic server-side safety guard on AI drafts (prevents hallucinated/duplicate deletes AND duplicate meal logs)
   if (draft && draft.type === "delete_meals") {
     const validIds = new Set(todayMeals.map((m) => m.id));
     const filtered = (draft.deleteMeals || []).filter((dm) => dm.id && validIds.has(dm.id));
@@ -838,6 +895,43 @@ SMART LOGGING & CAUTIOUS DELETE RULES:
       reply = "That meal is already deleted (or isn't in today's logs), so I skipped creating a delete button.";
     } else {
       draft = { ...draft, deleteMeals: filtered };
+    }
+  } else if (draft && draft.type === "logs" && (draft.meals || []).length > 0) {
+    const explicitlySecondServing = /\b(second|2nd|another|extra|repeat|again|twice|more|additional)\b/i.test(userMessage);
+    if (!explicitlySecondServing) {
+      const dupHits: Array<{ candName: string; candKcal: number; existingName: string; existingKcal: number }> = [];
+      const nonDupMeals = (draft.meals || []).filter((m) => {
+        const hit = findDuplicateMealMatch(
+          { mealName: m.mealName, caloriesKcal: m.caloriesKcal },
+          todayMeals
+        );
+        if (hit) {
+          dupHits.push({
+            candName: m.mealName,
+            candKcal: Math.round(m.caloriesKcal),
+            existingName: hit.meal_name,
+            existingKcal: Math.round(hit.calories_kcal)
+          });
+          return false;
+        }
+        return true;
+      });
+      if (dupHits.length > 0) {
+        const hasOtherWrites =
+          nonDupMeals.length > 0 ||
+          (draft.hydration || []).length > 0 ||
+          (draft.workouts || []).length > 0;
+        const dupLines = dupHits
+          .map((d) => `- **${d.existingName}** (${d.existingKcal} kcal) is already logged today (matched "${d.candName}", ${d.candKcal} kcal)`)
+          .join("\n");
+        if (!hasOtherWrites) {
+          draft = null;
+          reply = `Skipped creating an approval card so you don't double-log:\n\n${dupLines}\n\nIf you genuinely had a **2nd serving**, just say *"log a 2nd serving"*.`;
+        } else {
+          draft = { ...draft, meals: nonDupMeals };
+          reply = `${reply}\n\n**Skipped duplicate (already logged today):**\n${dupLines}`;
+        }
+      }
     }
   }
 

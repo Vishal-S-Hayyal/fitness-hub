@@ -331,12 +331,16 @@ function EditableDraftCard({
   draft,
   confirmed,
   saving,
-  onConfirm
+  duplicateWarning,
+  onConfirm,
+  onConfirmForce
 }: {
   draft: CoachDraft;
   confirmed: boolean;
   saving: boolean;
+  duplicateWarning?: string;
   onConfirm: (edited: CoachDraft) => void;
+  onConfirmForce?: (edited: CoachDraft) => void;
 }) {
   const [edited, setEdited] = useState<CoachDraft>(() => JSON.parse(JSON.stringify(draft)) as CoachDraft);
 
@@ -535,7 +539,21 @@ function EditableDraftCard({
         </div>
       )}
 
-      {!confirmed && (
+      {!confirmed && duplicateWarning && (
+        <div className="rounded-xl px-3 py-2.5 border border-[var(--amber)]/50 bg-[var(--amber)]/10 text-[12px] leading-snug space-y-2">
+          <div className="font-semibold text-[var(--amber)]">{duplicateWarning}</div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => (onConfirmForce ? onConfirmForce(edited) : onConfirm(edited))}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-bold cursor-pointer disabled:opacity-50 border border-[var(--amber)]/50 bg-[var(--amber)]/20 text-[var(--text)]"
+          >
+            {saving ? "Saving…" : "Log as 2nd serving anyway"}
+          </button>
+        </div>
+      )}
+
+      {!confirmed && !duplicateWarning && (
         <button
           disabled={saving}
           onClick={() => onConfirm(edited)}
@@ -564,6 +582,7 @@ export default function CoachPage({
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
+  const [dupWarnById, setDupWarnById] = useState<Record<number, string>>({});
   const [img, setImg] = useState<{ base64: string; mimeType: string; name: string; dataUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
@@ -930,7 +949,7 @@ export default function CoachPage({
     }
   };
 
-  const confirmDraft = async (msgId: number, editedDraft: CoachDraft) => {
+  const confirmDraft = async (msgId: number, editedDraft: CoachDraft, forceDuplicate = false) => {
     if (confirmingId === msgId) return;
     setConfirmingId(msgId);
     setError(null);
@@ -939,15 +958,25 @@ export default function CoachPage({
         `/api/coach/confirm/${msgId}`,
         {
           method: "POST",
-          body: JSON.stringify({ draft: editedDraft })
+          body: JSON.stringify({ draft: editedDraft, forceDuplicate })
         }
       );
+      setDupWarnById((prev) => {
+        if (!(msgId in prev)) return prev;
+        const next = { ...prev };
+        delete next[msgId];
+        return next;
+      });
       setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, confirmed: 1 } : m)));
       if (res.deletedSnapshots?.length) showUndo(res.deletedSnapshots);
       load(false);
       onLogged();
     } catch (err) {
       const msg = formatCoachError(err, "Could not confirm & save");
+      if (msg.toLowerCase().includes("duplicate meal blocked")) {
+        setDupWarnById((prev) => ({ ...prev, [msgId]: msg }));
+        return;
+      }
       if (msg.toLowerCase().includes("expired")) {
         setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, confirmed: 2 } : m)));
       } else if (msg.toLowerCase().includes("already confirmed") || msg.includes("409")) {
@@ -1080,7 +1109,9 @@ export default function CoachPage({
                     draft={draft}
                     confirmed={m.confirmed === 1}
                     saving={confirmingId === m.id}
-                    onConfirm={(edited) => confirmDraft(m.id, edited)}
+                    duplicateWarning={dupWarnById[m.id]}
+                    onConfirm={(edited) => confirmDraft(m.id, edited, false)}
+                    onConfirmForce={(edited) => confirmDraft(m.id, edited, true)}
                   />
                 ) : null}
               </div>

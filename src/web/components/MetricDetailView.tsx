@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  Apple,
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Coffee,
   Droplets,
   Flame,
   Footprints,
@@ -12,6 +15,7 @@ import {
   MoonStar,
   RotateCcw,
   Route,
+  Soup,
   Utensils,
   Zap
 } from "lucide-react";
@@ -253,6 +257,249 @@ interface HydrationLogRow {
   start_time: string;
   volume_ml: number;
   drink_type?: string;
+}
+
+interface MealLogRow {
+  id: string;
+  start_time: string;
+  meal_type: string;
+  meal_name: string;
+  calories_kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  fiber_g: number;
+  source?: string;
+}
+
+const MEAL_SLOTS = [
+  { key: "BREAKFAST", label: "Breakfast", Icon: Coffee },
+  { key: "LUNCH", label: "Lunch", Icon: Utensils },
+  { key: "DINNER", label: "Dinner", Icon: Soup },
+  { key: "SNACK", label: "Snack", Icon: Apple }
+] as const;
+
+function FoodAndDrinkTimeline({
+  meals,
+  accent,
+  missColor,
+  onLogSlot
+}: {
+  meals: MealLogRow[];
+  accent: string;
+  missColor: string;
+  onLogSlot: (slotLabel: string) => void;
+}) {
+  const [filter, setFilter] = useState<"ALL" | "BREAKFAST" | "LUNCH" | "DINNER" | "SNACK">("ALL");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const mealsBySlot = useMemo(() => {
+    const map: Record<string, MealLogRow[]> = { BREAKFAST: [], LUNCH: [], DINNER: [], SNACK: [] };
+    for (const m of meals) {
+      const k = String(m.meal_type || "SNACK").toUpperCase();
+      if (k === "BREAKFAST" || k === "LUNCH" || k === "DINNER" || k === "SNACK") map[k].push(m);
+      else map.SNACK.push(m);
+    }
+    return map;
+  }, [meals]);
+
+  const timelineDots = useMemo(() => {
+    return meals.map((m) => {
+      const ms = Date.parse(m.start_time);
+      const hr = Number.isNaN(ms)
+        ? 12
+        : (() => {
+            const d = new Date(ms + 5.5 * 3600_000);
+            return d.getUTCHours() + d.getUTCMinutes() / 60;
+          })();
+      const pct = Math.min(95, Math.max(4, (hr / 24) * 100));
+      return { m, pct };
+    });
+  }, [meals]);
+
+  const visibleSlots = filter === "ALL" ? MEAL_SLOTS : MEAL_SLOTS.filter((s) => s.key === filter);
+
+  return (
+    <div className="space-y-3.5">
+      {/* Horizontal Day Meal Timeline Bar (Google Health reference) */}
+      <div className="relative h-6 rounded-full flex items-center px-1" style={{ background: "var(--surface-2)" }}>
+        <div className="absolute left-3 right-3 h-[2px] rounded-full opacity-25" style={{ background: missColor }} />
+        {timelineDots.length === 0 ? (
+          <span className="w-full text-center text-[10.5px] font-medium text-[var(--muted)]">No meals logged on timeline</span>
+        ) : (
+          timelineDots.map(({ m, pct }, idx) => {
+            const active = expandedId === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setFilter("ALL");
+                  setExpandedId((cur) => (cur === m.id ? null : m.id));
+                }}
+                title={`${m.meal_name} · ${fmtTimeIst(m.start_time)} · ${Math.round(m.calories_kcal)} kcal`}
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full border-0 cursor-pointer transition-transform"
+                style={{
+                  left: `${pct}%`,
+                  background: idx === 0 || active ? accent : missColor,
+                  border: active ? "2px dashed #fff" : "1.5px solid rgba(15,23,42,0.7)",
+                  boxShadow: idx === 0 || active ? `0 0 10px ${accent}88` : undefined
+                }}
+              />
+            );
+          })
+        )}
+      </div>
+
+      {/* Horizontal Filter Chips: All · Breakfast · Lunch · Dinner · Snack */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+        {([
+          { key: "ALL" as const, label: "All" },
+          { key: "BREAKFAST" as const, label: "Breakfast" },
+          { key: "LUNCH" as const, label: "Lunch" },
+          { key: "DINNER" as const, label: "Dinner" },
+          { key: "SNACK" as const, label: "Snack" }
+        ]).map((chip) => {
+          const isOn = filter === chip.key;
+          return (
+            <button
+              key={chip.key}
+              type="button"
+              onClick={() => setFilter(chip.key)}
+              className="px-3.5 py-1.5 rounded-xl text-[12.5px] font-semibold border shrink-0 cursor-pointer transition-colors"
+              style={{
+                background: isOn ? `${accent}26` : "transparent",
+                borderColor: isOn ? accent : "var(--border)",
+                color: isOn ? accent : "var(--text)"
+              }}
+            >
+              {isOn ? "✓ " : ""}{chip.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Meal Slot Cards */}
+      <div className="space-y-2.5">
+        {visibleSlots.map((slot) => {
+          const SlotIcon = slot.Icon;
+          const entries = mealsBySlot[slot.key] || [];
+          return (
+            <React.Fragment key={slot.key}>
+              {entries.length > 0 ? (
+                entries.map((m) => {
+                  const isExp = expandedId === m.id;
+                  return (
+                    <div
+                      key={m.id}
+                      className="fh-card rounded-3xl overflow-hidden transition-colors"
+                      style={{
+                        borderColor: isExp ? `${accent}66` : "var(--border)"
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setExpandedId((cur) => (cur === m.id ? null : m.id))}
+                        className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left bg-transparent border-0 cursor-pointer"
+                      >
+                        <div
+                          className="w-10 h-10 rounded-2xl inline-flex items-center justify-center shrink-0"
+                          style={{ background: `${accent}1c`, color: accent }}
+                        >
+                          <SlotIcon className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-[16px] font-bold text-[var(--text)] leading-tight">{slot.label}</div>
+                          <div className="text-[13.5px] text-[var(--muted)] truncate">{m.meal_name}</div>
+                          <div className="text-[12px] text-[var(--muted)] tabular">
+                            {fmtTimeIst(m.start_time)} · <strong className="text-[var(--text)]">{Math.round(m.calories_kcal).toLocaleString()} cal</strong>
+                          </div>
+                          <div className="text-[12px] text-[var(--muted)] tabular pt-0.5">
+                            <span className="font-semibold text-[var(--text)]">Carbs</span> {Math.round(m.carbs_g)} g,{" "}
+                            <span className="font-semibold text-[var(--text)]">Fat</span> {Math.round(m.fat_g)} g,{" "}
+                            <span className="font-semibold text-[var(--text)]">Protein</span> {Math.round(m.protein_g)} g
+                          </div>
+                        </div>
+                        <ChevronDown
+                          className={`w-4 h-4 text-[var(--muted)] shrink-0 transition-transform duration-200 ${isExp ? "rotate-180" : ""}`}
+                        />
+                      </button>
+
+                      {isExp && (
+                        <div className="px-4 pb-3.5 pt-2 border-t border-[var(--border)] grid grid-cols-4 gap-2 text-center text-[11.5px] tabular">
+                          <div className="fh-soft rounded-xl py-1.5">
+                            <div className="text-[var(--muted)]">Fiber</div>
+                            <strong className="text-[var(--text)]">{Math.round(m.fiber_g)}g</strong>
+                          </div>
+                          <div className="fh-soft rounded-xl py-1.5">
+                            <div className="text-[var(--muted)]">Prot</div>
+                            <strong style={{ color: accent }}>{Math.round(m.protein_g)}g</strong>
+                          </div>
+                          <div className="fh-soft rounded-xl py-1.5">
+                            <div className="text-[var(--muted)]">Carbs</div>
+                            <strong className="text-[var(--text)]">{Math.round(m.carbs_g)}g</strong>
+                          </div>
+                          <div className="fh-soft rounded-xl py-1.5">
+                            <div className="text-[var(--muted)]">Source</div>
+                            <strong className="text-[var(--text)] uppercase text-[10px]">
+                              {m.source === "google_sync" ? "Sync" : m.source || "Log"}
+                            </strong>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="fh-card rounded-3xl px-4 py-3.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div
+                      className="w-10 h-10 rounded-2xl inline-flex items-center justify-center shrink-0"
+                      style={{ background: "var(--surface-2)", color: "var(--muted)" }}
+                    >
+                      <SlotIcon className="w-5 h-5" />
+                    </div>
+                    <span className="text-[15.5px] font-semibold text-[var(--text)]">{slot.label}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onLogSlot(slot.label)}
+                    className="px-4 py-1.5 rounded-full text-[13px] font-bold border-0 cursor-pointer shrink-0"
+                    style={{ background: `${accent}2c`, color: accent }}
+                  >
+                    Log
+                  </button>
+                </div>
+              )}
+            </React.Fragment>
+          );
+        })}
+
+        {/* Extra compact Snack Log row when snacks already exist (just like Google Health reference) */}
+        {(filter === "ALL" || filter === "SNACK") && (mealsBySlot.SNACK || []).length > 0 && (
+          <div className="fh-card rounded-3xl px-4 py-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div
+                className="w-10 h-10 rounded-2xl inline-flex items-center justify-center shrink-0"
+                style={{ background: "var(--surface-2)", color: "var(--muted)" }}
+              >
+                <Apple className="w-5 h-5" />
+              </div>
+              <span className="text-[15.5px] font-semibold text-[var(--text)]">Snack</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onLogSlot("Snack")}
+              className="px-4 py-1.5 rounded-full text-[13px] font-bold border-0 cursor-pointer shrink-0"
+              style={{ background: `${accent}2c`, color: accent }}
+            >
+              Log
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 interface HrPayload {
@@ -932,6 +1179,7 @@ export default function MetricDetailView({
   const [valueMap, setValueMap] = useState<Map<string, number>>(() => new Map());
   const [sleepByDate, setSleepByDate] = useState<Map<string, SleepRow>>(() => new Map());
   const [hydLogs, setHydLogs] = useState<HydrationLogRow[]>([]);
+  const [dayMeals, setDayMeals] = useState<MealLogRow[]>([]);
   const [hrData, setHrData] = useState<HrPayload | null>(null);
   const [readyZMap, setReadyZMap] = useState<Map<string, { hrvZ: number | null; rhrZ: number | null }>>(() => new Map());
 
@@ -1035,12 +1283,17 @@ export default function MetricDetailView({
     void load();
   }, [metric, meta.defaultGoal]);
 
-  // Day-specific intraday fetches for Hydration logs & Heart Rate 1-min samples
+  // Day-specific intraday fetches for Hydration logs, Meals & Heart Rate 1-min samples
   useEffect(() => {
     if (metric === "water" && range === "D") {
       apiFetch<{ hydration?: HydrationLogRow[] }>(`/api/today?date=${selectedDate}`)
         .then((r) => setHydLogs(r.hydration || []))
         .catch(() => setHydLogs([]));
+    }
+    if (metric === "calories_in" && range === "D") {
+      apiFetch<{ meals?: MealLogRow[] }>(`/api/today?date=${selectedDate}`)
+        .then((r) => setDayMeals(r.meals || []))
+        .catch(() => setDayMeals([]));
     }
     if ((metric === "heart_rate" || metric === "zone_min") && range === "D") {
       apiFetch<HrPayload>(`/api/heart-rate?date=${selectedDate}`)
@@ -1389,6 +1642,13 @@ export default function MetricDetailView({
               <div className="py-8 text-center text-[13.5px] text-[var(--muted)]">No 1-min heart rate samples for this day.</div>
             )}
           </section>
+        ) : metric === "calories_in" && range === "D" ? (
+          <FoodAndDrinkTimeline
+            meals={dayMeals}
+            accent={meta.accent}
+            missColor={meta.missColor}
+            onLogSlot={(slotLabel) => onAskCoach(`Log ${slotLabel}`)}
+          />
         ) : metric === "water" && range === "D" ? (
           <section className="fh-card rounded-3xl p-4">
             <HourlyHydrationChart logs={hydLogs} accent={meta.accent} />
