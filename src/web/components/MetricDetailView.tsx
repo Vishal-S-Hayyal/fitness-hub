@@ -569,6 +569,25 @@ function CapsuleBarChart({
   const goalPct = goal > 0 ? Math.min(92, Math.max(6, Math.round((goal / safeMax) * 100))) : 0;
   const ticks = [safeMax, safeMax * 0.66, safeMax * 0.33, 0];
   const activeBar = bars.find((b) => b.key === activeKey) || bars.find((b) => b.isSelected);
+  const validAvg = (() => {
+    const vals = bars.filter((b) => b.value > 0).map((b) => b.value);
+    return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+  })();
+  const trendPath = (() => {
+    const pts: string[] = [];
+    const n = bars.length;
+    if (n < 2) return "";
+    bars.forEach((b, i) => {
+      if (b.value <= 0) return;
+      const x = ((i + 0.5) / n) * 100;
+      const y = 100 - Math.min(96, Math.max(6, (b.value / safeMax) * 100));
+      pts.push(`${pts.length === 0 ? "M" : "L"} ${x.toFixed(2)} ${y.toFixed(2)}`);
+    });
+    return pts.join(" ");
+  })();
+  const activeDeltaPct = activeBar && validAvg > 0 && activeBar.value > 0
+    ? Math.round(((activeBar.value - validAvg) / validAvg) * 100)
+    : null;
 
   return (
     <div
@@ -584,38 +603,74 @@ function CapsuleBarChart({
       }}
     >
       {activeBar && (
-        <div className="flex items-center justify-between px-1 text-[11.5px] tabular">
-          <span className="font-semibold text-[var(--muted)]">{activeBar.label}</span>
-          {activeBar.metGoal && (
-            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold" style={{ background: "rgba(74,222,128,0.16)", color: "#4ade80" }}>
-              Goal met ✓
-            </span>
-          )}
+        <div
+          className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-2xl text-[11.5px] tabular"
+          style={{ background: "var(--surface-2)" }}
+        >
+          <span className="font-semibold text-[var(--text)] truncate">{activeBar.label}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {activeDeltaPct !== null && (
+              <span
+                className="px-2 py-0.5 rounded-full text-[10.5px] font-bold"
+                style={{
+                  background: activeDeltaPct >= 0 ? "rgba(74,222,128,0.16)" : "rgba(251,191,36,0.16)",
+                  color: activeDeltaPct >= 0 ? "#4ade80" : "#fbbf24"
+                }}
+              >
+                {activeDeltaPct >= 0 ? "+" : ""}{activeDeltaPct}% vs avg
+              </span>
+            )}
+            {activeBar.metGoal && (
+              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold" style={{ background: "rgba(74,222,128,0.18)", color: "#4ade80" }}>
+                Goal ✓
+              </span>
+            )}
+          </div>
         </div>
       )}
 
       <div className="flex gap-2 items-stretch">
         <div className="flex-1 space-y-1.5">
-          <div className="relative h-48 flex items-end justify-between gap-[4px] pt-2">
+          <div className="relative h-48 flex items-end justify-between gap-[5px] pt-2">
             {/* Soft ambient tinted backdrop behind goal region */}
             {goal > 0 && (
               <div
                 className="absolute left-0 right-0 top-0 pointer-events-none rounded-xl"
                 style={{
                   bottom: `${goalPct}%`,
-                  background: `linear-gradient(180deg, ${accent}14 0%, transparent 100%)`
+                  background: `linear-gradient(180deg, ${accent}16 0%, transparent 100%)`
                 }}
               />
+            )}
+            {/* Subtle glowing trendline connecting recorded bars */}
+            {trendPath && bars.length <= 32 && (
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full pointer-events-none"
+                style={{ zIndex: 2 }}
+              >
+                <path
+                  d={trendPath}
+                  fill="none"
+                  stroke={accent}
+                  strokeWidth="1.3"
+                  strokeOpacity="0.45"
+                  vectorEffect="non-scaling-stroke"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
             )}
             {/* Dotted horizontal goal threshold */}
             {goal > 0 && (
               <div
                 className="absolute left-0 right-0 border-t border-dashed pointer-events-none flex justify-end"
-                style={{ bottom: `${goalPct}%`, borderColor: `${accent}88` }}
+                style={{ bottom: `${goalPct}%`, borderColor: `${accent}88`, zIndex: 3 }}
               >
                 {goalLabel && (
                   <span
-                    className="-mt-4 text-[10px] font-bold px-1.5 py-0.2 rounded-full tabular"
+                    className="-mt-4 text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular"
                     style={{ background: "var(--surface)", color: accent }}
                   >
                     {goalLabel}
@@ -636,20 +691,21 @@ function CapsuleBarChart({
                     setActiveKey(b.key);
                     onSelectBar?.(b);
                   }}
-                  className="flex-1 h-full flex items-end justify-center bg-transparent border-0 p-0 cursor-pointer group"
+                  className="relative flex-1 h-full flex items-end justify-center bg-transparent border-0 p-0 cursor-pointer group"
+                  style={{ zIndex: 1 }}
                   title={b.label}
                 >
                   <div
-                    className="w-full max-w-[14px] rounded-full transition-all duration-300"
+                    className="w-full max-w-[16px] rounded-full transition-all duration-300"
                     style={{
                       height: `${hPct}%`,
                       background: !hasData
                         ? "var(--surface-2)"
                         : b.metGoal
-                        ? `linear-gradient(180deg, ${accent}, ${accent}cc)`
-                        : `${accent}55`,
-                      boxShadow: isSel && hasData ? `0 0 0 2px ${accent}66` : undefined,
-                      opacity: hasData ? (isSel ? 1 : 0.88) : 0.55
+                        ? `linear-gradient(180deg, ${accent}, ${accent}bb)`
+                        : `linear-gradient(180deg, ${accent}77, ${accent}33)`,
+                      boxShadow: isSel && hasData ? `0 0 0 2px ${accent}88, 0 4px 12px ${accent}33` : undefined,
+                      opacity: hasData ? (isSel ? 1 : 0.9) : 0.45
                     }}
                   />
                 </button>
@@ -1379,48 +1435,181 @@ export default function MetricDetailView({
               )}
             </div>
           ) : (
-            <div className="fh-card rounded-3xl overflow-hidden divide-y" style={{ borderColor: "var(--border)" }}>
+            <div className="space-y-3">
               {breakdownRows.length === 0 ? (
-                <div className="px-4 py-5 text-center text-[13px] text-[var(--muted)]">No historical records yet.</div>
-              ) : (
-                breakdownRows.map(([d, v]) => {
-                  const rowMax = Math.max(goal > 0 ? goal : 1, ...breakdownRows.map((x) => x[1]), 1);
-                  const rowPct = Math.min(100, Math.max(4, Math.round((v / rowMax) * 100)));
-                  const met = goal > 0 && v >= goal;
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => {
-                        const diff = Math.round((Date.parse(`${todayIstYmd()}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 86_400_000);
-                        if (Number.isFinite(diff) && diff >= 0) { setRange("D"); setOffset(diff); }
-                      }}
-                      className="w-full px-4 py-3 flex items-center justify-between gap-3 bg-transparent border-0 cursor-pointer text-left"
-                      style={{ borderColor: "var(--border)" }}
-                    >
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[14px] font-semibold text-[var(--text)]">{fmtDayLabel(d)}</span>
-                          {met && (
-                            <span className="text-[10.5px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: "rgba(74,222,128,0.16)", color: "#4ade80" }}>
-                              Goal met
-                            </span>
-                          )}
-                        </div>
-                        <div className="h-1.5 w-full rounded-full fh-soft overflow-hidden">
-                          <div
-                            className="h-full rounded-full"
-                            style={{ width: `${rowPct}%`, background: met ? "#4ade80" : meta.accent }}
-                          />
+                <div className="fh-card rounded-3xl px-4 py-5 text-center text-[13px] text-[var(--muted)]">No historical records yet.</div>
+              ) : (() => {
+                const vals = breakdownRows.map((x) => x[1]);
+                const bestVal = Math.max(...vals);
+                const avgVal = vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length);
+                const hitCount = goal > 0 ? vals.filter((v) => v >= goal).length : 0;
+                const hitRate = goal > 0 ? Math.round((hitCount / Math.max(1, vals.length)) * 100) : null;
+                const rowMax = Math.max(goal > 0 ? goal : 1, bestVal, 1);
+
+                // Build last 7 calendar days spark-dot strip
+                const valueMap = new Map(breakdownRows);
+                const todayYmd = todayIstYmd();
+                const sparkDays = Array.from({ length: 7 }, (_, idx) => {
+                  const d = addDaysYmd(todayYmd, -(6 - idx));
+                  const val = valueMap.get(d) ?? 0;
+                  const dt = new Date(`${d}T00:00:00Z`);
+                  const dayLetter = dt.toLocaleDateString("en-IN", { weekday: "narrow", timeZone: "UTC" });
+                  const met = goal > 0 && val >= goal;
+                  return { d, val, dayLetter, met };
+                });
+
+                const fmtWeekday = (ymd: string) => {
+                  const dt = new Date(`${ymd}T00:00:00Z`);
+                  return dt.toLocaleDateString("en-IN", { weekday: "short", timeZone: "UTC" });
+                };
+
+                return (
+                  <>
+                    {/* 3-Chip Summary Strip (Best · Avg · Hit rate) */}
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="fh-card rounded-2xl px-3 py-2.5 text-center">
+                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">Best</div>
+                        <div className="text-[16px] font-extrabold tabular mt-0.5" style={{ color: meta.accent }}>
+                          {meta.fmt(bestVal)}
                         </div>
                       </div>
-                      <span className="text-[17px] font-extrabold tabular shrink-0">
-                        {meta.fmt(v)} {meta.unit && meta.unit !== "g" ? <span className="text-[12px] font-medium text-[var(--muted)]">{meta.unit}</span> : null}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
+                      <div className="fh-card rounded-2xl px-3 py-2.5 text-center">
+                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">Avg</div>
+                        <div className="text-[16px] font-extrabold tabular mt-0.5">
+                          {meta.fmt(avgVal)}
+                        </div>
+                      </div>
+                      <div className="fh-card rounded-2xl px-3 py-2.5 text-center">
+                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--muted)]">
+                          {hitRate !== null ? "Hit rate" : "Days"}
+                        </div>
+                        <div className="text-[16px] font-extrabold tabular mt-0.5" style={{ color: hitRate !== null && hitRate >= 60 ? "#4ade80" : "var(--text)" }}>
+                          {hitRate !== null ? `${hitRate}%` : vals.length}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 7-Day Spark-Dot Strip */}
+                    <div className="fh-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[var(--muted)] shrink-0">Last 7d</span>
+                      <div className="flex items-center gap-2.5 flex-1 justify-end">
+                        {sparkDays.map((sd) => {
+                          const dotBg = sd.val <= 0
+                            ? "var(--surface-2)"
+                            : sd.met
+                            ? "#4ade80"
+                            : meta.accent;
+                          return (
+                            <button
+                              key={sd.d}
+                              type="button"
+                              onClick={() => {
+                                const diff = Math.round((Date.parse(`${todayYmd}T00:00:00Z`) - Date.parse(`${sd.d}T00:00:00Z`)) / 86_400_000);
+                                if (Number.isFinite(diff) && diff >= 0) { setRange("D"); setOffset(diff); }
+                              }}
+                              className="flex flex-col items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
+                              title={`${fmtDayLabel(sd.d)}: ${sd.val > 0 ? meta.fmt(sd.val) : "No data"}`}
+                            >
+                              <span
+                                className="w-3.5 h-3.5 rounded-full transition-transform"
+                                style={{
+                                  background: dotBg,
+                                  opacity: sd.val <= 0 ? 0.45 : 1,
+                                  boxShadow: sd.met ? "0 0 8px rgba(74,222,128,0.45)" : undefined
+                                }}
+                              />
+                              <span className="text-[10px] font-medium text-[var(--muted)] leading-none">{sd.dayLetter}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Timeline Rows with Weekday Badge, vs-Avg Delta, Goal Badge & Gradient Bar */}
+                    <div className="fh-card rounded-3xl overflow-hidden divide-y" style={{ borderColor: "var(--border)" }}>
+                      {breakdownRows.map(([d, v]) => {
+                        const rowPct = Math.min(100, Math.max(5, Math.round((v / rowMax) * 100)));
+                        const met = goal > 0 && v >= goal;
+                        const deltaPct = avgVal > 0 ? Math.round(((v - avgVal) / avgVal) * 100) : 0;
+                        const isBest = v === bestVal && breakdownRows.length > 1;
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => {
+                              const diff = Math.round((Date.parse(`${todayYmd}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 86_400_000);
+                              if (Number.isFinite(diff) && diff >= 0) { setRange("D"); setOffset(diff); }
+                            }}
+                            className="w-full px-4 py-3 flex items-center gap-3 bg-transparent border-0 cursor-pointer text-left"
+                            style={{ borderColor: "var(--border)" }}
+                          >
+                            {/* Weekday pill */}
+                            <div
+                              className="w-10 h-10 rounded-2xl flex flex-col items-center justify-center shrink-0 tabular"
+                              style={{
+                                background: met ? "rgba(74,222,128,0.14)" : "var(--surface-2)",
+                                color: met ? "#4ade80" : "var(--muted)"
+                              }}
+                            >
+                              <span className="text-[9.5px] font-bold uppercase leading-none">{fmtWeekday(d)}</span>
+                              <span className="text-[12.5px] font-extrabold leading-tight" style={{ color: "var(--text)" }}>
+                                {Number(d.slice(8, 10))}
+                              </span>
+                            </div>
+
+                            {/* Center label + badges + gradient bar */}
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[13.5px] font-bold text-[var(--text)]">{fmtDayLabel(d)}</span>
+                                {isBest && (
+                                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: `${meta.accent}22`, color: meta.accent }}>
+                                    Peak
+                                  </span>
+                                )}
+                                {met && (
+                                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: "rgba(74,222,128,0.16)", color: "#4ade80" }}>
+                                    Goal ✓
+                                  </span>
+                                )}
+                                {avgVal > 0 && breakdownRows.length > 1 && (
+                                  <span
+                                    className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full tabular"
+                                    style={{
+                                      background: deltaPct >= 0 ? "rgba(74,222,128,0.12)" : "rgba(251,191,36,0.12)",
+                                      color: deltaPct >= 0 ? "#4ade80" : "#fbbf24"
+                                    }}
+                                  >
+                                    {deltaPct >= 0 ? "+" : ""}{deltaPct}%
+                                  </span>
+                                )}
+                              </div>
+                              <div className="h-2 w-full rounded-full fh-soft overflow-hidden">
+                                <div
+                                  className="h-full rounded-full transition-all duration-300"
+                                  style={{
+                                    width: `${rowPct}%`,
+                                    background: met
+                                      ? "linear-gradient(90deg, #22c55e, #4ade80)"
+                                      : `linear-gradient(90deg, ${meta.accent}88, ${meta.accent})`
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            {/* Right numeric readout */}
+                            <span className="text-[16px] font-extrabold tabular shrink-0 text-right">
+                              {meta.fmt(v)}{" "}
+                              {meta.unit && meta.unit !== "g" ? (
+                                <span className="text-[11px] font-medium text-[var(--muted)]">{meta.unit}</span>
+                              ) : null}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           )}
         </section>

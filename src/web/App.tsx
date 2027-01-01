@@ -66,7 +66,8 @@ export default function App() {
 
   // V Profile popover state (shrinks & minimizes into V badge)
   const [vOpen, setVOpen] = useState(false);
-  const [detailMetric, setDetailMetric] = useState<MetricKey | null>(null);
+  const [detailStack, setDetailStack] = useState<MetricKey[]>([]);
+  const detailMetric = detailStack[detailStack.length - 1] ?? null;
   const [vSel, setVSel] = useState<"hrv" | "rhr" | "spo2" | "temp" | "resp">("hrv");
   const [vitalsList, setVitalsList] = useState<VitalRow[]>([]);
   const [latestWeight, setLatestWeight] = useState<number | null>(null);
@@ -248,7 +249,7 @@ export default function App() {
       if (e.key === "Escape") closeMetricDetail();
     };
     const onPop = () => {
-      setDetailMetric(null);
+      setDetailStack((prev) => prev.slice(0, -1));
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("popstate", onPop);
@@ -261,15 +262,19 @@ export default function App() {
 
   const openMetricDetail = (key: MetricKey) => {
     if (vOpen) setVOpen(false);
-    window.history.pushState({ ...(window.history.state || {}), fhMetric: key }, "");
-    setDetailMetric(key);
+    setDetailStack((prev) => {
+      if (prev[prev.length - 1] === key) return prev;
+      window.history.pushState({ ...(window.history.state || {}), fhMetric: key }, "");
+      return [...prev, key];
+    });
   };
 
   const closeMetricDetail = () => {
-    if (!detailMetric) return;
-    setDetailMetric(null);
+    if (detailStack.length === 0) return;
     if (window.history.state?.fhMetric) {
       window.history.back();
+    } else {
+      setDetailStack((prev) => prev.slice(0, -1));
     }
   };
 
@@ -763,7 +768,7 @@ export default function App() {
           onClose={closeMetricDetail}
           onSelectMetric={(k) => openMetricDetail(k)}
           onAskCoach={() => {
-            setDetailMetric(null);
+            setDetailStack([]);
             navigate("/coach");
           }}
         />

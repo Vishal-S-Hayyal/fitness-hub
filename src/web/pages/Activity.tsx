@@ -235,23 +235,28 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onOpenMetric
         ))}
       </div>
 
-      {/* 1. STEPS CARD — Shifted to the VERY TOP */}
-      <section id="steps" className="fh-card rounded-3xl p-4 space-y-4 transition-shadow">
+      {/* 1. STEPS CARD — Shifted to the VERY TOP & omni-clickable */}
+      <section
+        id="steps"
+        onClick={() => onOpenMetric?.("steps")}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onOpenMetric?.("steps"); }}
+        className="fh-card rounded-3xl p-4 space-y-4 transition-shadow cursor-pointer"
+      >
         <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => onOpenMetric?.("steps")}
-            className="min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer"
-          >
+          <div className="min-w-0 text-left">
             <div className="text-[12.5px] font-bold uppercase tracking-wider" style={{ color: "var(--teal)" }}>Steps ›</div>
             <div className="text-[19px] font-bold tracking-tight leading-snug truncate" style={{ color: "var(--text)" }}>{stepsSeries.rangeLabel}</div>
-          </button>
-          <PeriodNav
-            offset={stepsOffset}
-            onPrev={() => setStepsOffset((o) => o + 1)}
-            onNext={() => setStepsOffset((o) => Math.max(0, o - 1))}
-            onReset={() => setStepsOffset(0)}
-          />
+          </div>
+          <div onClick={(e) => e.stopPropagation()}>
+            <PeriodNav
+              offset={stepsOffset}
+              onPrev={() => setStepsOffset((o) => o + 1)}
+              onNext={() => setStepsOffset((o) => Math.max(0, o - 1))}
+              onReset={() => setStepsOffset(0)}
+            />
+          </div>
         </div>
 
         <div className="space-y-1">
@@ -275,26 +280,28 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onOpenMetric
           </p>
         </div>
 
-        <MetricBarChart
-          bars={stepsSeries.bars}
-          goal={STEP_GOAL}
-          yMax={stepsSeries.yMax}
-          accent="#0d9488"
-          accentPale="rgba(45,212,191,0.42)"
-          formatY={(v) => Math.round(v).toLocaleString()}
-          goalLabel="12,000"
-          heightClass="h-44"
-          onSwipePrev={() => setStepsOffset((o) => o + 1)}
-          onSwipeNext={() => setStepsOffset((o) => Math.max(0, o - 1))}
-          onSelectBar={(b) => {
-            if (/^\d{4}-\d{2}-\d{2}$/.test(b.key)) {
-              const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
-              const diffDays = Math.round((Date.parse(`${todayIst}T00:00:00Z`) - Date.parse(`${b.key}T00:00:00Z`)) / 86_400_000);
-              if (diffDays >= 0) { setRange("D"); setStepsOffset(diffDays); return; }
-            }
-            onToast(b.label);
-          }}
-        />
+        <div onClick={(e) => e.stopPropagation()}>
+          <MetricBarChart
+            bars={stepsSeries.bars}
+            goal={STEP_GOAL}
+            yMax={stepsSeries.yMax}
+            accent="#0d9488"
+            accentPale="rgba(45,212,191,0.42)"
+            formatY={(v) => Math.round(v).toLocaleString()}
+            goalLabel="12,000"
+            heightClass="h-44"
+            onSwipePrev={() => setStepsOffset((o) => o + 1)}
+            onSwipeNext={() => setStepsOffset((o) => Math.max(0, o - 1))}
+            onSelectBar={(b) => {
+              if (/^\d{4}-\d{2}-\d{2}$/.test(b.key)) {
+                const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+                const diffDays = Math.round((Date.parse(`${todayIst}T00:00:00Z`) - Date.parse(`${b.key}T00:00:00Z`)) / 86_400_000);
+                if (diffDays >= 0) { setRange("D"); setStepsOffset(diffDays); return; }
+              }
+              onToast(b.label);
+            }}
+          />
+        </div>
       </section>
 
       {/* 2. Single-row 3 separate cards: Distance | Active Burn | Total Burn */}
@@ -340,86 +347,39 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onOpenMetric
             fmt: (v: number) => Math.round(v).toLocaleString()
           }
         ];
-        const sel = metrics.find((x) => x.key === selectedMetric) || metrics[0];
         return (
-          <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-2.5">
-              {metrics.map((m) => {
-                const active = m.key === selectedMetric;
-                const val = range === "D" ? m.series.selectedVal : m.series.avgVal;
-                return (
-                  <button
-                    key={m.key}
-                    type="button"
-                    onClick={() => {
-                      setSelectedMetric(m.key);
-                      if (onOpenMetric) {
-                        onOpenMetric(m.key === "active" ? "active_burn" : m.key === "total" ? "total_burn" : "distance");
-                      }
-                    }}
-                    className="fh-card rounded-3xl p-3.5 text-left cursor-pointer space-y-1.5"
-                    style={{
-                      borderColor: active ? m.accent : "var(--border)",
-                      boxShadow: active ? `0 0 0 1px ${m.accent}` : undefined
-                    }}
-                  >
-                    <div className="text-[11.5px] font-bold uppercase tracking-wide truncate" style={{ color: m.accent }}>
-                      {m.title}
-                    </div>
-                    <div className="text-[22px] font-extrabold tabular leading-none tracking-tight">
-                      {m.fmt(val)}
-                    </div>
-                    <div className="text-[11.5px] font-medium text-[var(--muted)] truncate">
-                      {range === "D" ? m.unit : `${m.unit} avg`}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <section className="fh-card rounded-3xl p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[12.5px] font-bold uppercase tracking-wider" style={{ color: sel.accent }}>{sel.title}</div>
-                  <div className="text-[17px] font-bold truncate">{sel.series.rangeLabel}</div>
-                </div>
-                <PeriodNav
-                  size="sm"
-                  offset={sel.offset}
-                  onPrev={() => sel.setOffset((o) => o + 1)}
-                  onNext={() => sel.setOffset((o) => Math.max(0, o - 1))}
-                  onReset={() => sel.setOffset(0)}
-                />
-              </div>
-              {range !== "D" ? (
-                <MetricBarChart
-                  bars={sel.series.bars}
-                  goal={sel.goal}
-                  yMax={sel.series.yMax}
-                  accent={sel.accent}
-                  accentPale={sel.accentPale}
-                  formatY={sel.fmt}
-                  goalLabel={sel.goalText}
-                  heightClass="h-36"
-                  compact
-                  onSwipePrev={() => sel.setOffset((o) => o + 1)}
-                  onSwipeNext={() => sel.setOffset((o) => Math.max(0, o - 1))}
-                  onSelectBar={(b) => {
-                    if (/^\d{4}-\d{2}-\d{2}$/.test(b.key)) {
-                      const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
-                      const diffDays = Math.round((Date.parse(`${todayIst}T00:00:00Z`) - Date.parse(`${b.key}T00:00:00Z`)) / 86_400_000);
-                      if (diffDays >= 0) { setRange("D"); sel.setOffset(diffDays); return; }
+          <div className="grid grid-cols-3 gap-2.5">
+            {metrics.map((m) => {
+              const active = m.key === selectedMetric;
+              const val = range === "D" ? m.series.selectedVal : m.series.avgVal;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => {
+                    setSelectedMetric(m.key);
+                    if (onOpenMetric) {
+                      onOpenMetric(m.key === "active" ? "active_burn" : m.key === "total" ? "total_burn" : "distance");
                     }
-                    onToast(b.label);
                   }}
-                />
-              ) : (
-                <div className="flex items-baseline gap-2">
-                  <span className="text-[32px] font-extrabold tabular leading-none">{sel.fmt(sel.series.selectedVal)}</span>
-                  <span className="text-[15px] font-semibold text-[var(--muted)]">{sel.unit} · goal {sel.goalText}</span>
-                </div>
-              )}
-            </section>
+                  className="fh-card rounded-3xl p-3.5 text-left cursor-pointer space-y-1.5"
+                  style={{
+                    borderColor: active ? m.accent : "var(--border)",
+                    boxShadow: active ? `0 0 0 1px ${m.accent}` : undefined
+                  }}
+                >
+                  <div className="text-[11.5px] font-bold uppercase tracking-wide truncate" style={{ color: m.accent }}>
+                    {m.title}
+                  </div>
+                  <div className="text-[22px] font-extrabold tabular leading-none tracking-tight">
+                    {m.fmt(val)}
+                  </div>
+                  <div className="text-[11.5px] font-medium text-[var(--muted)] truncate">
+                    {range === "D" ? m.unit : `${m.unit} avg`}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         );
       })()}
@@ -595,15 +555,22 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onOpenMetric
       {/* 5. Compact Modern Workouts / Shadow Lab (clean vector icons, no emoji bloat) */}
       <div className="flex gap-2 text-[14.5px] font-bold">
         <button
-          onClick={() => setMode("official")}
+          onClick={() => {
+            if (mode === "official" && workouts.length > 3) {
+              setShowAllWorkouts((v) => !v);
+            } else {
+              setMode("official");
+            }
+          }}
           className="flex-1 py-2.5 rounded-full border cursor-pointer"
           style={{
             background: mode === "official" ? "var(--teal)" : "var(--surface)",
             color: mode === "official" ? "#041514" : "var(--text)",
             borderColor: "var(--border)"
           }}
+          title={mode === "official" && workouts.length > 3 ? (showAllWorkouts ? "Tap to show fewer workouts" : "Tap to show all workouts") : undefined}
         >
-          Workouts ({workouts.length})
+          Workouts ({workouts.length}){mode === "official" && workouts.length > 3 ? (showAllWorkouts ? " ▴" : " ▾") : ""}
         </button>
         <button
           onClick={() => setMode("shadow")}
