@@ -82,6 +82,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   const [img, setImg] = useState<{ base64: string; mimeType: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
 
   const load = () => {
     apiFetch<{ messages: ChatMsg[] }>("/api/coach/messages")
@@ -89,6 +90,9 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
       .catch((e) => setError(formatCoachError(e, "Failed to load chat")));
   };
   useEffect(() => { load(); }, []);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, sending]);
 
   const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -111,6 +115,8 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
     setInput("");
     const currentImg = img;
     setImg(null);
+    const tempId = -Date.now();
+    setMessages((prev) => [...prev, { id: tempId, role: "user", content: text, has_image: currentImg ? 1 : 0 }]);
     try {
       await apiFetch("/api/coach/chat", {
         method: "POST",
@@ -122,6 +128,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
       });
       load();
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
       setError(formatCoachError(err, "Coach error"));
     } finally {
       setSending(false);
@@ -156,7 +163,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
 
       {/* Chat Messages */}
       <div className="space-y-3 min-h-[280px]">
-        {messages.length === 0 && (
+        {messages.length === 0 && !sending && (
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-[14px] text-[var(--muted)] leading-relaxed">
             Ask anything about your health data, log meals or water, or tap the camera button to upload a <strong>Choix Bowl / menu photo</strong>. I'll wait for your confirmation before saving anything.
           </div>
@@ -195,6 +202,14 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
             </div>
           );
         })}
+        {sending && (
+          <div className="flex justify-start">
+            <div className="rounded-2xl px-4 py-3 border border-[var(--border)] bg-[var(--card)] text-[14px] text-[var(--muted)] animate-pulse">
+              Coach is thinking…
+            </div>
+          </div>
+        )}
+        <div ref={endRef} />
       </div>
 
       {/* Composer */}

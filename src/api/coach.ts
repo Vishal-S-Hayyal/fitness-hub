@@ -506,26 +506,48 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
     let lastStatus = 0;
     let succeeded = false;
 
+    const apiKeyToUse = apiKey;
     const callModel = (modelName: string) => {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKeyToUse)}`;
+      const isFlashLite = /flash-lite/i.test(modelName);
+      const generationConfig: Record<string, unknown> = {
+        maxOutputTokens: 4096,
+        responseMimeType: "application/json"
+      };
+      // Gemini Helium defaults to HIGH thinking, which can hang 60s+ and exhaust small output caps.
+      // Use LOW for fast, responsive coaching chat without requiring thought-signature replay.
+      if (!isFlashLite) {
+        generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
+      }
       return fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(18_000),
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents: [...historyContents, { role: "user", parts: userParts }],
-          generationConfig: {
-            maxOutputTokens: 2048,
-            responseMimeType: "application/json"
-          }
+          generationConfig
         })
       });
     };
 
     for (let i = 0; i < modelChain.length; i++) {
       const candidate = modelChain[i];
-      let resp = await callModel(candidate);
+      let resp: Response;
       let errTxt = "";
+
+      try {
+        resp = await callModel(candidate);
+      } catch (fetchErr) {
+        lastStatus = 504;
+        errTxt = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+        logJson("warn", "gemini_coach_timeout", {
+          model: candidate,
+          willFallback: i < modelChain.length - 1,
+          error: errTxt.slice(0, 200)
+        });
+        continue;
+      }
 
       if (!resp.ok && (resp.status === 429 || resp.status === 503)) {
         errTxt = await resp.text();
@@ -534,8 +556,20 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
         // For short per-minute bursts or 503 blips, retry the same superior model once first.
         if (!isDailyCap) {
           await new Promise((r) => setTimeout(r, 1500));
-          resp = await callModel(candidate);
-          errTxt = "";
+          try {
+            resp = await callModel(candidate);
+            errTxt = "";
+          } catch (retryErr) {
+            lastStatus = 504;
+            errTxt = retryErr instanceof Error ? retryErr.message : String(retryErr);
+            logJson("warn", "gemini_coach_timeout", {
+              model: candidate,
+              retry: true,
+              willFallback: i < modelChain.length - 1,
+              error: errTxt.slice(0, 200)
+            });
+            continue;
+          }
         }
       }
 
