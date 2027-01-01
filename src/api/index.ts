@@ -309,13 +309,28 @@ app.post("/api/log/meal", async (c) => {
   return c.json({ saved: true, id: created.id, date });
 });
 
+interface MealSnapshot {
+  id: string;
+  date: string;
+  start_time: string;
+  end_time: string;
+  meal_type: string;
+  meal_name: string;
+  calories_kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  fiber_g: number;
+  source: string;
+}
+
 async function deleteMealById(
   env: Env,
   id: string
-): Promise<{ found: boolean; date?: string; mealName?: string; googleDeleted: boolean }> {
+): Promise<{ found: boolean; date?: string; mealName?: string; googleDeleted: boolean; snapshot?: MealSnapshot }> {
   const row = await env.DB.prepare(
-    "SELECT id, date, meal_name FROM nutrition_logs WHERE id = ?"
-  ).bind(id).first<{ id: string; date: string; meal_name: string }>();
+    "SELECT id, date, start_time, end_time, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source FROM nutrition_logs WHERE id = ?"
+  ).bind(id).first<MealSnapshot>();
   if (!row) return { found: false, googleDeleted: false };
 
   let googleDeleted = false;
@@ -341,7 +356,7 @@ async function deleteMealById(
     env.DB.prepare("DELETE FROM nutrition_logs WHERE id = ?").bind(id)
   ]);
   await recomputeCustomScores(env, [row.date]);
-  return { found: true, date: row.date, mealName: row.meal_name, googleDeleted };
+  return { found: true, date: row.date, mealName: row.meal_name, googleDeleted, snapshot: row };
 }
 
 app.post("/api/log/meal/delete", async (c) => {
@@ -350,7 +365,42 @@ app.post("/api/log/meal/delete", async (c) => {
   if (!id) return c.json({ error: "Missing meal id" }, 400);
   const res = await deleteMealById(c.env, id);
   if (!res.found) return c.json({ error: "Meal not found" }, 404);
-  return c.json({ deleted: true, id, date: res.date, mealName: res.mealName, googleDeleted: res.googleDeleted });
+  return c.json({
+    deleted: true,
+    id,
+    date: res.date,
+    mealName: res.mealName,
+    googleDeleted: res.googleDeleted,
+    snapshot: res.snapshot
+  });
+});
+
+app.post("/api/log/meal/restore", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { snapshot?: MealSnapshot };
+  const s = body.snapshot;
+  if (!s || !s.id || !s.date) return c.json({ error: "Missing meal snapshot" }, 400);
+  await c.env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS deleted_logs (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      deleted_at TEXT NOT NULL
+    )`
+  ).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM deleted_logs WHERE id = ?").bind(s.id),
+    c.env.DB.prepare(
+      `INSERT OR REPLACE INTO nutrition_logs
+       (id, date, start_time, end_time, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      s.id, s.date, s.start_time, s.end_time,
+      s.meal_type || "SNACK", s.meal_name, Math.round(s.calories_kcal || 0),
+      s.protein_g || 0, s.carbs_g || 0, s.fat_g || 0, s.fiber_g || 0,
+      s.source || "manual", new Date().toISOString()
+    )
+  ]);
+  await recomputeCustomScores(c.env, [s.date]);
+  return c.json({ restored: true, id: s.id, mealName: s.meal_name });
 });
 
 const workoutSchema = z.object({
@@ -538,18 +588,20 @@ app.post("/api/coach/confirm/:messageId", async (c) => {
   }>();
   if (!row || !row.draft_json) return c.json({ error: "No pending draft found for this message." }, 404);
   if (row.confirmed === 1) return c.json({ error: "Already confirmed & saved." }, 409);
+  if (row.confirmed === 2) return c.json({ error: "This card expired because a newer draft was created." }, 409);
 
   // Atomic claim prevents double-clicks / concurrent requests from writing duplicates
   const claim = await c.env.DB.prepare(
     "UPDATE chat_messages SET confirmed = 1 WHERE id = ? AND confirmed = 0"
   ).bind(messageId).run();
   if (!claim.meta.changes) {
-    return c.json({ error: "Already confirmed & saved." }, 409);
+    return c.json({ error: "Already confirmed or expired." }, 409);
   }
 
   const body = (await c.req.json().catch(() => ({}))) as { draft?: CoachDraft };
   const draft = (body.draft && body.draft.type ? body.draft : JSON.parse(row.draft_json)) as CoachDraft;
   const saved: string[] = [];
+  const deletedSnapshots: MealSnapshot[] = [];
   const today = getISTParts().dateStr;
   let wroteAny = false;
 
@@ -616,7 +668,10 @@ app.post("/api/coach/confirm/:messageId", async (c) => {
         const res = await deleteMealById(c.env, dm.id);
         if (res.found) {
           wroteAny = true;
+          if (res.snapshot) deletedSnapshots.push(res.snapshot);
           saved.push(`Deleted: ${res.mealName || dm.mealName}${res.googleDeleted ? "" : " (hidden locally; 3rd-party entry)"}`);
+        } else {
+          saved.push(`Already deleted: ${dm.mealName}`);
         }
       }
     }
@@ -627,7 +682,7 @@ app.post("/api/coach/confirm/:messageId", async (c) => {
     throw err;
   }
 
-  return c.json({ confirmed: true, saved });
+  return c.json({ confirmed: true, saved, deletedSnapshots });
 });
 
 // --- Intraday Heart Rate (for V Profile graph with vertical HR zones) ---

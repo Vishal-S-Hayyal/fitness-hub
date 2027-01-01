@@ -369,6 +369,35 @@ export async function askCoach(
         .join("\n")
     : "  - (No meals logged yet today)";
 
+  // Deterministic duplicate detector for cautious delete & anti-double-log rules
+  const duplicateGroups: Array<Array<(typeof todayMeals)[number]>> = [];
+  const usedIdx = new Set<number>();
+  for (let i = 0; i < todayMeals.length; i++) {
+    if (usedIdx.has(i)) continue;
+    const base = todayMeals[i];
+    const baseName = base.meal_name.trim().toLowerCase();
+    const group = [base];
+    for (let j = i + 1; j < todayMeals.length; j++) {
+      if (usedIdx.has(j)) continue;
+      const cand = todayMeals[j];
+      const sameNameAndKcal = cand.meal_name.trim().toLowerCase() === baseName && Math.abs(cand.calories_kcal - base.calories_kcal) <= 5;
+      const sameTime = cand.start_time === base.start_time;
+      if (sameNameAndKcal || sameTime) {
+        group.push(cand);
+        usedIdx.add(j);
+      }
+    }
+    if (group.length > 1) {
+      usedIdx.add(i);
+      duplicateGroups.push(group);
+    }
+  }
+  const duplicateCheckText = duplicateGroups.length
+    ? duplicateGroups
+        .map((g) => `  - DUPLICATE (${g.length}x): "${g[0].meal_name}" (${g[0].calories_kcal} kcal) — ids: ${g.map((x) => `${x.id} [${x.source}]`).join(", ")}`)
+        .join("\n")
+    : "  - NONE. Zero duplicate meals are currently logged today.";
+
   const todayWaterText = todayHydration.length
     ? todayHydration.map((h) => `  - ${h.volume_ml}ml (${h.drink_type}, ${h.source})`).join("\n")
     : "  - (No hydration logged yet today)";
@@ -429,6 +458,9 @@ TODAY'S LIVE D1 TELEMETRY (${today}):
 TODAY'S LOGGED MEALS:
 ${todayMealsText}
 
+DUPLICATE CHECK (deterministic):
+${duplicateCheckText}
+
 TODAY'S LOGGED HYDRATION:
 ${todayWaterText}
 
@@ -462,7 +494,12 @@ Respond ONLY with a valid JSON object (no markdown fences):
     "planUpdate": { "dayOfWeek": "Mon|Tue|Wed|Thu|Fri|Sat|Sun", "addExercise": { "name": "...", "weightNote": "...", "status": "add" }, "removeExerciseName": "..." }
   }
 }
-Note: When the user asks to delete/remove a meal log (even a duplicate or 3rd-party entry), NEVER say you cannot delete it. Match it to TODAY'S LOGGED MEALS by name/calories, emit a "delete_meals" draft with its exact id so the user can confirm deletion with 1 tap (3rd-party entries are automatically hidden locally and never re-imported by sync).`;
+SMART LOGGING & CAUTIOUS DELETE RULES:
+1. If the user asks to delete/remove a duplicate or extra meal: check DUPLICATE CHECK above FIRST. If it says NONE (zero duplicates exist), DO NOT emit a delete_meals draft! Set "draft": null, explain clearly that no duplicates exist right now, and briefly list what is currently saved.
+2. If duplicates DO exist, ONLY include the EXTRA copy ID(s) in delete_meals (prefer deleting source='chat'/'manual' over 'google_sync') so the original meal is ALWAYS preserved.
+3. If the user explicitly asks to delete a specific named meal that is NOT a duplicate, be cautious: confirm its exact name and calories in your reply and emit a single delete_meals draft with its exact id.
+4. Before emitting a "logs" draft for meals, check TODAY'S LOGGED MEALS: if a very similar meal (same name + similar calories) is ALREADY logged today, do NOT silently draft a duplicate — point out it's already logged and ask if they had a second serving.
+5. Never tell the user you cannot delete 3rd-party meals (deleted 3rd-party entries are tombstoned locally and never re-imported by sync).`;
 
   let reply = "";
   let draft: CoachDraft | null = null;
@@ -666,6 +703,32 @@ Note: When the user asks to delete/remove a meal log (even a duplicate or 3rd-pa
       usedFallback = true;
       reply = `AI Coach hit a temporary error across all fallback models (last HTTP ${lastStatus}). Your D1 snapshot is still safe — try again in a moment.`;
     }
+  }
+
+  // Deterministic server-side safety guard on AI drafts (prevents hallucinated or duplicate deletes)
+  if (draft && draft.type === "delete_meals") {
+    const validIds = new Set(todayMeals.map((m) => m.id));
+    const filtered = (draft.deleteMeals || []).filter((dm) => dm.id && validIds.has(dm.id));
+    const asksForDuplicate = /\b(dup|duplicate|duplicates|twice|extra|double)\b/i.test(userMessage);
+    if (asksForDuplicate && duplicateGroups.length === 0) {
+      draft = null;
+      reply = todayMeals.length
+        ? `No duplicate meals are logged today — I didn't create a delete button so your originals stay safe.\n\n**Currently saved (${todayMeals.length}):**\n` +
+          todayMeals.map((m) => `- ${m.meal_name} (${m.calories_kcal} kcal)`).join("\n")
+        : "No meals are logged today, and there are no duplicates to remove.";
+    } else if (filtered.length === 0) {
+      draft = null;
+      reply = "That meal is already deleted (or isn't in today's logs), so I skipped creating a delete button.";
+    } else {
+      draft = { ...draft, deleteMeals: filtered };
+    }
+  }
+
+  // One Active Card Rule: supersede any older unconfirmed drafts when creating a new draft
+  if (draft) {
+    await env.DB.prepare(
+      "UPDATE chat_messages SET confirmed = 2 WHERE role = 'assistant' AND draft_json IS NOT NULL AND confirmed = 0"
+    ).run();
   }
 
   const inserted = await env.DB.prepare(

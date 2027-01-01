@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, Mic, MicOff, Plus, Sparkles, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronUp, Mic, MicOff, Plus, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 import { apiFetch } from "../lib/api";
 
 interface ChatMsg {
@@ -372,6 +372,20 @@ export default function CoachPage({
   const [img, setImg] = useState<{ base64: string; mimeType: string; name: string; dataUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
+  const [liveMeals, setLiveMeals] = useState<Array<{
+    id: string; date: string; start_time: string; end_time: string;
+    meal_type: string; meal_name: string; calories_kcal: number;
+    protein_g: number; carbs_g: number; fat_g: number; fiber_g: number; source: string;
+  }>>([]);
+  const [liveOpen, setLiveOpen] = useState(false);
+  const [confirmDelMealId, setConfirmDelMealId] = useState<string | null>(null);
+  const [deletingMealId, setDeletingMealId] = useState<string | null>(null);
+  const [undoSnapshots, setUndoSnapshots] = useState<Array<{
+    id: string; date: string; start_time: string; end_time: string;
+    meal_type: string; meal_name: string; calories_kcal: number;
+    protein_g: number; carbs_g: number; fat_g: number; fiber_g: number; source: string;
+  }>>([]);
+  const undoTimerRef = useRef<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -383,6 +397,67 @@ export default function CoachPage({
   const pollRef = useRef<number | null>(null);
 
   const PENDING_KEY = "fh_coach_pending_at";
+
+  const loadLiveMeals = () => {
+    apiFetch<{ meals: typeof liveMeals }>("/api/today")
+      .then((r) => setLiveMeals(r.meals || []))
+      .catch(() => {});
+  };
+
+  const showUndo = (snaps: typeof undoSnapshots) => {
+    if (!snaps.length) return;
+    if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+    setUndoSnapshots(snaps);
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoSnapshots([]);
+      undoTimerRef.current = null;
+    }, 8500);
+  };
+
+  const handleUndoRestore = async () => {
+    const snaps = [...undoSnapshots];
+    if (!snaps.length) return;
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoSnapshots([]);
+    try {
+      for (const s of snaps) {
+        await apiFetch("/api/log/meal/restore", {
+          method: "POST",
+          body: JSON.stringify({ snapshot: s })
+        });
+      }
+      loadLiveMeals();
+      onLogged();
+    } catch (e) {
+      setError(formatCoachError(e, "Could not restore meal"));
+    }
+  };
+
+  const deleteLiveMeal = async (id: string) => {
+    if (confirmDelMealId !== id) {
+      setConfirmDelMealId(id);
+      return;
+    }
+    if (deletingMealId) return;
+    setDeletingMealId(id);
+    try {
+      const res = await apiFetch<{ deleted: boolean; snapshot?: (typeof undoSnapshots)[number] }>("/api/log/meal/delete", {
+        method: "POST",
+        body: JSON.stringify({ id })
+      });
+      setConfirmDelMealId(null);
+      if (res.snapshot) showUndo([res.snapshot]);
+      loadLiveMeals();
+      onLogged();
+    } catch (e) {
+      setError(formatCoachError(e, "Delete failed"));
+    } finally {
+      setDeletingMealId(null);
+    }
+  };
 
   const stopPolling = () => {
     if (pollRef.current !== null) {
@@ -438,6 +513,7 @@ export default function CoachPage({
   };
 
   const load = (isInitial = false) => {
+    loadLiveMeals();
     apiFetch<{ messages: ChatMsg[] }>("/api/coach/messages")
       .then((res) => {
         setMessages(res.messages);
@@ -487,6 +563,7 @@ export default function CoachPage({
     return () => {
       stopPolling();
       stopMic();
+      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
       onTypingChange?.(false);
       document.removeEventListener("visibilitychange", onResume);
       window.removeEventListener("focus", onResume);
@@ -663,16 +740,22 @@ export default function CoachPage({
     setConfirmingId(msgId);
     setError(null);
     try {
-      await apiFetch(`/api/coach/confirm/${msgId}`, {
-        method: "POST",
-        body: JSON.stringify({ draft: editedDraft })
-      });
+      const res = await apiFetch<{ confirmed: boolean; saved: string[]; deletedSnapshots?: typeof undoSnapshots }>(
+        `/api/coach/confirm/${msgId}`,
+        {
+          method: "POST",
+          body: JSON.stringify({ draft: editedDraft })
+        }
+      );
       setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, confirmed: 1 } : m)));
+      if (res.deletedSnapshots?.length) showUndo(res.deletedSnapshots);
       load(false);
       onLogged();
     } catch (err) {
       const msg = formatCoachError(err, "Could not confirm & save");
-      if (msg.toLowerCase().includes("already confirmed") || msg.includes("409")) {
+      if (msg.toLowerCase().includes("expired")) {
+        setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, confirmed: 2 } : m)));
+      } else if (msg.toLowerCase().includes("already confirmed") || msg.includes("409")) {
         setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, confirmed: 1 } : m)));
       }
       setError(msg);
@@ -681,8 +764,75 @@ export default function CoachPage({
     }
   };
 
+  const liveKcal = liveMeals.reduce((s, m) => s + (Number(m.calories_kcal) || 0), 0);
+  const liveProt = liveMeals.reduce((s, m) => s + (Number(m.protein_g) || 0), 0);
+
   return (
     <div className="space-y-4 pb-44">
+      {/* Pinned Live Status Strip — always shows exact D1 meals without scrolling up */}
+      <div className="sticky top-[56px] z-10 -mx-1 px-1">
+        <div
+          className="rounded-2xl border border-[var(--border)] shadow-sm overflow-hidden"
+          style={{ background: "color-mix(in srgb, var(--card) 92%, transparent)", backdropFilter: "blur(14px)" }}
+        >
+          <button
+            type="button"
+            onClick={() => { setLiveOpen((v) => !v); if (!liveOpen) loadLiveMeals(); }}
+            className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left bg-transparent border-0 cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0 text-[12.5px] tabular">
+              <span className="w-2 h-2 rounded-full bg-[var(--teal)] shrink-0" />
+              <span className="font-bold text-[var(--text)] truncate">
+                Today: {Math.round(liveKcal).toLocaleString()} kcal
+              </span>
+              <span className="text-[var(--muted)] truncate">
+                · {liveMeals.length} {liveMeals.length === 1 ? "meal" : "meals"} · {Math.round(liveProt)}g P
+              </span>
+            </div>
+            <span className="text-[var(--muted)] shrink-0">
+              {liveOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </span>
+          </button>
+
+          {liveOpen && (
+            <div className="px-3.5 pb-3 pt-1.5 border-t border-[var(--border)] space-y-2 max-h-56 overflow-y-auto">
+              {liveMeals.length === 0 ? (
+                <div className="text-[12.5px] text-[var(--muted)] py-1">No meals logged today.</div>
+              ) : (
+                liveMeals.map((m) => {
+                  const isConfirm = confirmDelMealId === m.id;
+                  const isDel = deletingMealId === m.id;
+                  return (
+                    <div key={m.id} className="flex items-center justify-between gap-2 text-[12.5px] border-b last:border-0 pb-1.5 last:pb-0" style={{ borderColor: "var(--border)" }}>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold truncate">{m.meal_name}</div>
+                        <div className="text-[11px] text-[var(--muted)] tabular">
+                          {m.calories_kcal} kcal · {Math.round(m.protein_g)}g P · {Math.round(m.fiber_g)}g Fib
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isDel}
+                        onClick={() => deleteLiveMeal(m.id)}
+                        onBlur={() => { if (confirmDelMealId === m.id) setConfirmDelMealId(null); }}
+                        className={`shrink-0 rounded-full border-0 cursor-pointer inline-flex items-center justify-center disabled:opacity-50 ${
+                          isConfirm
+                            ? "px-2.5 h-7 bg-[var(--rose)] text-white text-[11px] font-bold"
+                            : "w-7 h-7 fh-soft text-[var(--muted)] hover:text-[var(--rose)]"
+                        }`}
+                        aria-label={isConfirm ? `Confirm delete ${m.meal_name}` : `Delete ${m.meal_name}`}
+                      >
+                        {isConfirm ? (isDel ? "…" : "Delete?") : <Trash2 className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
       {error && (
         <div className="rounded-2xl border border-[var(--rose)]/40 bg-[var(--card)] p-3.5 text-[13px] text-[var(--rose)]">
           {error}
@@ -726,14 +876,18 @@ export default function CoachPage({
               </div>
               <div className="space-y-3">
                 {renderSimpleMarkdown(m.content)}
-                {draft && (
+                {draft && m.confirmed === 2 ? (
+                  <div className="rounded-xl px-3 py-2 border border-[var(--border)] bg-[var(--surface-2)]/50 text-[12px] text-[var(--muted)]">
+                    Draft expired — replaced by a newer draft
+                  </div>
+                ) : draft ? (
                   <EditableDraftCard
                     draft={draft}
                     confirmed={m.confirmed === 1}
                     saving={confirmingId === m.id}
                     onConfirm={(edited) => confirmDraft(m.id, edited)}
                   />
-                )}
+                ) : null}
               </div>
             </div>
           );
@@ -749,12 +903,26 @@ export default function CoachPage({
 
       {/* Antigravity-Style Spacious Composer (docks flush above keyboard when typing) */}
       <div
-        className="fixed left-1/2 -translate-x-1/2 w-full max-w-md z-20 px-3 pt-2 pb-2 transition-all duration-200"
+        className="fixed left-1/2 -translate-x-1/2 w-full max-w-md z-20 px-3 pt-2 pb-2 transition-all duration-200 space-y-2"
         style={{
           bottom: keyboardOpen ? "calc(6px + env(safe-area-inset-bottom, 0px))" : "calc(76px + env(safe-area-inset-bottom, 0px))",
           background: "linear-gradient(180deg, transparent 0%, var(--bg) 28%)"
         }}
       >
+        {undoSnapshots.length > 0 && (
+          <div className="rounded-2xl px-3.5 py-2 border border-[var(--amber)]/40 bg-[var(--card)] shadow-md flex items-center justify-between gap-2 text-[12.5px]">
+            <span className="truncate font-medium">
+              Deleted {undoSnapshots.length === 1 ? undoSnapshots[0].meal_name : `${undoSnapshots.length} meals`}
+            </span>
+            <button
+              type="button"
+              onClick={handleUndoRestore}
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--teal)] text-[#04140e] text-[12px] font-bold shrink-0 cursor-pointer border-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Undo
+            </button>
+          </div>
+        )}
         <div
           className={`rounded-[24px] bg-[var(--card)] border px-3.5 pt-3 pb-2.5 shadow-lg transition-colors space-y-2.5 ${
             listening ? "border-[var(--rose)] ring-2 ring-[var(--rose)]/20" : "border-[var(--border)] focus-within:border-[var(--muted)]/60"
