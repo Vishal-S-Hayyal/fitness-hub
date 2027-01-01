@@ -65,66 +65,127 @@ function renderSimpleMarkdown(md: string) {
     if (idxKcal >= 0 && idxP >= 0 && idxC >= 0 && idxF >= 0 && body.length > 0) {
       const items = body
         .filter((r) => !r[0]?.replace(/\*/g, "").toUpperCase().includes("TOTAL"))
-        .map((r) => ({
-          name: r[0].replace(/\*/g, "").trim(),
-          kcal: parseNum(r[idxKcal]),
-          p: parseNum(r[idxP]),
-          c: parseNum(r[idxC]),
-          f: parseNum(r[idxF]),
-          fib: idxFib >= 0 ? parseNum(r[idxFib]) : 0
-        }));
+        .map((r) => {
+          const rawName = r[0].replace(/\*/g, "").trim();
+          const parenMatch = rawName.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+          return {
+            title: parenMatch ? parenMatch[1].trim() : rawName,
+            note: parenMatch ? `(${parenMatch[2].trim()})` : "",
+            kcal: parseNum(r[idxKcal]),
+            p: parseNum(r[idxP]),
+            c: parseNum(r[idxC]),
+            f: parseNum(r[idxF]),
+            fib: idxFib >= 0 ? parseNum(r[idxFib]) : 0
+          };
+        });
       const totalRow = body.find((r) => r[0]?.replace(/\*/g, "").toUpperCase().includes("TOTAL"));
       const totKcal = totalRow ? parseNum(totalRow[idxKcal]) : items.reduce((s, x) => s + x.kcal, 0);
       const totP = totalRow ? parseNum(totalRow[idxP]) : items.reduce((s, x) => s + x.p, 0);
       const totC = totalRow ? parseNum(totalRow[idxC]) : items.reduce((s, x) => s + x.c, 0);
       const totF = totalRow ? parseNum(totalRow[idxF]) : items.reduce((s, x) => s + x.f, 0);
       const totFib = totalRow && idxFib >= 0 ? parseNum(totalRow[idxFib]) : items.reduce((s, x) => s + x.fib, 0);
-      const safeTotKcal = Math.max(1, totKcal);
+
+      // Smart context detection: Full Day vs Single Meal Breakdown
+      const mdLower = md.toLowerCase();
+      const istNow = new Date(Date.now() + 5.5 * 3600 * 1000);
+      const weekday = istNow.toLocaleDateString("en-IN", { weekday: "long", timeZone: "UTC" }).toUpperCase();
+      const shortDate = istNow.toLocaleDateString("en-IN", { month: "short", day: "numeric", timeZone: "UTC" });
+      const isFullDay =
+        mdLower.includes("full day") ||
+        mdLower.includes("aaj ka") ||
+        mdLower.includes("all meals") ||
+        mdLower.includes("restor") ||
+        items.length >= 5;
+      const mealSlot = mdLower.includes("breakfast")
+        ? "Breakfast"
+        : mdLower.includes("lunch")
+        ? "Lunch"
+        : mdLower.includes("dinner")
+        ? "Dinner"
+        : mdLower.includes("snack")
+        ? "Snack"
+        : "Meal";
+      const eyebrow = isFullDay
+        ? `FULL DAY SUMMARY · ${weekday}`
+        : `${mealSlot.toUpperCase()} BREAKDOWN · ${weekday}`;
+      const heading = isFullDay
+        ? `Full Day Breakdown · ${shortDate}`
+        : `${mealSlot} Macros · ${shortDate}`;
+      const subline = isFullDay
+        ? `${items.length} items logged · ${shortDate}`
+        : `${items.length} ${items.length === 1 ? "ingredient" : "ingredients"} · Daily Cut Tracker`;
+
+      const fmtG = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}g`;
 
       blocks.push(
-        <div key={`mc-${key}`} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="tabular">
-              <span className="text-[19px] font-extrabold">{Math.round(totKcal).toLocaleString()}</span>
-              <span className="text-[12px] text-[var(--muted)] ml-1">kcal</span>
+        <div
+          key={`mc-${key}`}
+          className="rounded-3xl p-4 space-y-3 border border-white/10 shadow-xl"
+          style={{ background: "linear-gradient(180deg, #16181a 0%, #101214 100%)" }}
+        >
+          {/* Header */}
+          <div className="space-y-0.5 px-0.5">
+            <div className="text-[11px] font-bold uppercase tracking-[0.08em]" style={{ color: "#2dd4bf" }}>
+              {eyebrow}
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] font-bold tabular">
-              <span className="px-2 py-0.5 rounded-full" style={{ background: "rgba(45,212,191,0.16)", color: "var(--teal)" }}>{Math.round(totP)}g P</span>
-              <span className="px-2 py-0.5 rounded-full" style={{ background: "rgba(56,189,248,0.16)", color: "var(--sky)" }}>{Math.round(totC)}g C</span>
-              <span className="px-2 py-0.5 rounded-full" style={{ background: "rgba(251,146,60,0.16)", color: "var(--orange)" }}>{Math.round(totF)}g F</span>
-              <span className="px-2 py-0.5 rounded-full fh-soft text-[var(--muted)]">{Math.round(totFib)}g Fib</span>
+            <div className="text-[20px] font-extrabold tracking-tight text-white leading-tight">
+              {heading}
+            </div>
+            <div className="text-[12.5px] text-white/55">{subline}</div>
+          </div>
+
+          {/* 6-Column Reference Table */}
+          <div className="rounded-2xl border border-white/10 overflow-hidden bg-white/[0.025]">
+            <div className="grid items-center px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-white/50 border-b border-white/10" style={{ gridTemplateColumns: "1.9fr 0.72fr 0.72fr 0.75fr 0.72fr 0.72fr" }}>
+              <span>Item</span>
+              <span className="text-right">Kcal</span>
+              <span className="text-right">Prot</span>
+              <span className="text-right">Carb</span>
+              <span className="text-right">Fat</span>
+              <span className="text-right">Fib</span>
+            </div>
+            {items.map((it, idx) => (
+              <div
+                key={idx}
+                className="grid items-center px-3 py-2.5 text-[12px] tabular border-b border-white/[0.07] last:border-0"
+                style={{ gridTemplateColumns: "1.9fr 0.72fr 0.72fr 0.75fr 0.72fr 0.72fr" }}
+              >
+                <div className="min-w-0 pr-2">
+                  <div className="font-semibold text-white/95 leading-snug">{it.title}</div>
+                  {it.note && <div className="text-[10.5px] text-white/45 leading-tight mt-0.5">{it.note}</div>}
+                </div>
+                <span className="text-right text-white/90 font-medium">{Math.round(it.kcal)}</span>
+                <span className="text-right text-white/85">{fmtG(it.p)}</span>
+                <span className="text-right text-white/85">{fmtG(it.c)}</span>
+                <span className="text-right text-white/85">{fmtG(it.f)}</span>
+                <span className="text-right text-white/80">{fmtG(it.fib)}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Signature Amber -> Teal Gradient TOTAL Bar */}
+          <div
+            className="rounded-2xl p-[1.5px]"
+            style={{ background: "linear-gradient(90deg, #f59e0b 0%, #2dd4bf 100%)" }}
+          >
+            <div
+              className="rounded-[14.5px] grid items-center px-3 py-2.5 text-[12px] font-extrabold tabular"
+              style={{
+                gridTemplateColumns: "1.9fr 0.72fr 0.72fr 0.75fr 0.72fr 0.72fr",
+                background: "linear-gradient(90deg, #272014 0%, #112625 100%)"
+              }}
+            >
+              <span className="uppercase tracking-wide text-white">Total</span>
+              <span className="text-right" style={{ color: "#fbbf24" }}>{Math.round(totKcal)}</span>
+              <span className="text-right" style={{ color: "#2dd4bf" }}>{fmtG(totP)}</span>
+              <span className="text-right text-white">{fmtG(totC)}</span>
+              <span className="text-right text-white">{fmtG(totF)}</span>
+              <span className="text-right text-white">{fmtG(totFib)}</span>
             </div>
           </div>
 
-          <div className="space-y-2.5 pt-2 border-t border-[var(--border)]">
-            {items.map((it, idx) => {
-              const mKcal = Math.max(1, it.p * 4 + it.c * 4 + it.f * 9);
-              const pPct = Math.round(((it.p * 4) / mKcal) * 100);
-              const cPct = Math.round(((it.c * 4) / mKcal) * 100);
-              const fPct = Math.max(0, 100 - pPct - cPct);
-              const sharePct = Math.round((it.kcal / safeTotKcal) * 100);
-              return (
-                <div key={idx} className="space-y-1">
-                  <div className="flex items-baseline justify-between gap-2 text-[13px]">
-                    <span className="font-semibold truncate">{it.name}</span>
-                    <span className="tabular shrink-0 text-[12px] font-bold">
-                      {Math.round(it.kcal)} kcal <span className="text-[var(--muted)] font-normal">({sharePct}%)</span>
-                    </span>
-                  </div>
-                  <div className="h-2 w-full rounded-full overflow-hidden flex bg-[var(--surface-2)]">
-                    {it.p > 0 && <div style={{ width: `${pPct}%`, background: "var(--teal)" }} />}
-                    {it.c > 0 && <div style={{ width: `${cPct}%`, background: "var(--sky)" }} />}
-                    {it.f > 0 && <div style={{ width: `${fPct}%`, background: "var(--orange)" }} />}
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px] tabular text-[var(--muted)]">
-                    <span style={{ color: "var(--teal)" }}>{Math.round(it.p)}g P</span>
-                    <span style={{ color: "var(--sky)" }}>{Math.round(it.c)}g C</span>
-                    <span style={{ color: "var(--orange)" }}>{Math.round(it.f)}g F</span>
-                    {it.fib > 0 && <span>· {Math.round(it.fib)}g Fib</span>}
-                  </div>
-                </div>
-              );
-            })}
+          <div className="text-center text-[11px] text-white/45 pt-0.5">
+            ⚡ Fitness Hub Logged · 🌿 Daily Cut Tracker
           </div>
         </div>
       );
@@ -888,8 +949,8 @@ export default function CoachPage({
       {/* Pinned Live Status Strip — always shows exact D1 meals without scrolling up */}
       <div className="sticky top-[56px] z-10 -mx-1 px-1">
         <div
-          className="rounded-2xl border border-[var(--border)] shadow-sm overflow-hidden"
-          style={{ background: "color-mix(in srgb, var(--card) 92%, transparent)", backdropFilter: "blur(14px)" }}
+          className="rounded-2xl border border-[var(--border)] shadow-md overflow-hidden"
+          style={{ background: "var(--card)" }}
         >
           <button
             type="button"
