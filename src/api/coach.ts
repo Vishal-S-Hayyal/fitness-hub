@@ -1,6 +1,6 @@
 import type { Env } from "./env";
-import { getISTParts, logJson } from "./env";
-import { getGoals } from "./algo";
+import { getISTParts, logJson, shiftDateYmd } from "./env";
+import { computeCurrentStreak, getGoals } from "./algo";
 
 export interface CoachDraft {
   type: "logs" | "plan_update";
@@ -38,39 +38,360 @@ export interface CoachResponse {
   messageId: number;
 }
 
-export async function askCoach(
-  env: Env,
-  userMessage: string,
-  imageBase64?: string,
-  imageMimeType = "image/jpeg"
-): Promise<CoachResponse> {
+const WEEKDAYS_IST = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+function avg(nums: Array<number | null | undefined>): number | null {
+  const valid = nums.filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+  if (!valid.length) return null;
+  return valid.reduce((a, b) => a + b, 0) / valid.length;
+}
+
+function round(n: number | null, digits = 0): number | null {
+  if (n == null || !Number.isFinite(n)) return null;
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+function fmtDelta(todayVal: number | null | undefined, baseline: number | null, unit = "", digits = 0): string {
+  if (todayVal == null || baseline == null) return "n/a";
+  const d = round(todayVal - baseline, digits);
+  if (d == null) return "n/a";
+  const sign = d > 0 ? "+" : "";
+  return `${sign}${d}${unit}`;
+}
+
+export async function buildCoachContext(env: Env) {
   const ist = getISTParts();
-  const [goals, rulesRes, plansRes, todayAct, todayScore, historyRes] = await Promise.all([
+  const today = ist.dateStr;
+  const d14Start = shiftDateYmd(today, -13);
+  const d30Start = shiftDateYmd(today, -29);
+  const todayWeekday = WEEKDAYS_IST[new Date(`${today}T12:00:00Z`).getUTCDay()];
+
+  // Ensure heart_rate_samples exists safely (no-op once created by sync/route)
+  const hrPromise = env.DB.prepare(
+    "SELECT ts, bpm FROM heart_rate_samples WHERE date = ? ORDER BY ts ASC"
+  )
+    .bind(today)
+    .all<{ ts: string; bpm: number }>()
+    .catch(() => ({ results: [] as Array<{ ts: string; bpm: number }> }));
+
+  const [
+    goals,
+    streak,
+    rulesRes,
+    plansRes,
+    todayMealsRes,
+    todayHydrationRes,
+    recentWorkoutsRes,
+    bodyRes,
+    activity30Res,
+    sleep30Res,
+    vitals30Res,
+    scores30Res,
+    syncStateRes,
+    hrRes,
+    historyRes
+  ] = await Promise.all([
     getGoals(env),
+    computeCurrentStreak(env),
     env.DB.prepare("SELECT category, title, rule_text FROM coach_rules WHERE is_active = 1 ORDER BY id").all<{
       category: string; title: string; rule_text: string;
     }>(),
     env.DB.prepare("SELECT day_of_week, split_focus, target_duration_min, exercises_json FROM workout_plans ORDER BY day_order").all<{
       day_of_week: string; split_focus: string; target_duration_min: string; exercises_json: string;
     }>(),
-    env.DB.prepare("SELECT * FROM daily_activity WHERE date = ?").bind(ist.dateStr).first<Record<string, unknown>>(),
-    env.DB.prepare("SELECT * FROM daily_custom_scores WHERE date = ?").bind(ist.dateStr).first<Record<string, unknown>>(),
+    env.DB.prepare(
+      "SELECT meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source, start_time FROM nutrition_logs WHERE date = ? ORDER BY start_time ASC"
+    ).bind(today).all<{
+      meal_type: string; meal_name: string; calories_kcal: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number; source: string; start_time: string;
+    }>(),
+    env.DB.prepare(
+      "SELECT volume_ml, drink_type, source, start_time FROM hydration_logs WHERE date = ? ORDER BY start_time ASC"
+    ).bind(today).all<{ volume_ml: number; drink_type: string; source: string; start_time: string }>(),
+    env.DB.prepare(
+      "SELECT date, name, exercise_type, duration_min, active_kcal, avg_hr, notes FROM workouts WHERE date >= ? ORDER BY start_time DESC LIMIT 20"
+    ).bind(d14Start).all<{
+      date: string; name: string; exercise_type: string; duration_min: number; active_kcal: number; avg_hr: number | null; notes: string | null;
+    }>(),
+    env.DB.prepare(
+      "SELECT date, weight_kg, body_fat_pct, source FROM body_metrics ORDER BY sample_time DESC LIMIT 10"
+    ).all<{ date: string; weight_kg: number | null; body_fat_pct: number | null; source: string }>(),
+    env.DB.prepare(
+      "SELECT date, steps, distance_km, floors, active_minutes, active_zone_minutes, active_burn_kcal, total_calories_kcal FROM daily_activity WHERE date >= ? ORDER BY date DESC"
+    ).bind(d30Start).all<{
+      date: string; steps: number; distance_km: number; floors: number; active_minutes: number; active_zone_minutes: number; active_burn_kcal: number; total_calories_kcal: number;
+    }>(),
+    env.DB.prepare(
+      "SELECT date, start_time, end_time, duration_min, deep_min, rem_min, light_min, awake_min, efficiency_pct FROM sleep_sessions WHERE date >= ? ORDER BY date DESC, (deep_min + rem_min + light_min) DESC, duration_min DESC"
+    ).bind(d30Start).all<{
+      date: string; start_time: string; end_time: string; duration_min: number; deep_min: number; rem_min: number; light_min: number; awake_min: number; efficiency_pct: number;
+    }>(),
+    env.DB.prepare(
+      "SELECT date, rhr_bpm, hrv_ms, spo2_pct, resp_rate, vo2_max, skin_temp_delta FROM vitals_daily WHERE date >= ? ORDER BY date DESC"
+    ).bind(d30Start).all<{
+      date: string; rhr_bpm: number | null; hrv_ms: number | null; spo2_pct: number | null; resp_rate: number | null; vo2_max: number | null; skin_temp_delta: number | null;
+    }>(),
+    env.DB.prepare(
+      "SELECT date, calories_in, protein_g, carbs_g, fat_g, fiber_g, water_ml, net_deficit_kcal, protein_gap_g, fiber_gap_g, chia_reminder_flag, streak_qualified, hrv_zscore_14d, rhr_zscore_14d, custom_readiness_score FROM daily_custom_scores WHERE date >= ? ORDER BY date DESC"
+    ).bind(d30Start).all<{
+      date: string; calories_in: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number; water_ml: number; net_deficit_kcal: number; protein_gap_g: number; fiber_gap_g: number; chia_reminder_flag: number; streak_qualified: number; hrv_zscore_14d: number | null; rhr_zscore_14d: number | null; custom_readiness_score: number | null;
+    }>(),
+    env.DB.prepare(
+      "SELECT metric_name, last_synced_date, last_success_at, notes FROM sync_state ORDER BY metric_name"
+    ).all<{ metric_name: string; last_synced_date: string | null; last_success_at: string | null; notes: string | null }>(),
+    hrPromise,
     env.DB.prepare("SELECT role, content FROM chat_messages ORDER BY id DESC LIMIT 10").all<{ role: string; content: string }>()
   ]);
+
+  // Deduplicate sleep_sessions to main/longest session per date
+  const mainSleepByDate = new Map<string, (typeof sleep30Res.results)[number]>();
+  for (const s of sleep30Res.results || []) {
+    if (!mainSleepByDate.has(s.date)) mainSleepByDate.set(s.date, s);
+  }
+  const activityByDate = new Map((activity30Res.results || []).map((a) => [a.date, a]));
+  const vitalsByDate = new Map((vitals30Res.results || []).map((v) => [v.date, v]));
+  const scoresByDate = new Map((scores30Res.results || []).map((s) => [s.date, s]));
+
+  const todayAct = activityByDate.get(today) || null;
+  const todayScore = scoresByDate.get(today) || null;
+  const todaySleep = mainSleepByDate.get(today) || null;
+  const todayVitals = vitalsByDate.get(today) || null;
+
+  // Intraday HR summary
+  const hrSamples = hrRes.results || [];
+  let hrSummary: {
+    samples: number;
+    minBpm: number | null;
+    maxBpm: number | null;
+    avgBpm: number | null;
+    zoneMin: { below: number; fatBurn: number; cardio: number; peak: number };
+  } = { samples: 0, minBpm: null, maxBpm: null, avgBpm: null, zoneMin: { below: 0, fatBurn: 0, cardio: 0, peak: 0 } };
+  if (hrSamples.length > 0) {
+    let min = hrSamples[0].bpm;
+    let max = hrSamples[0].bpm;
+    let sum = 0;
+    const z = { below: 0, fatBurn: 0, cardio: 0, peak: 0 };
+    for (const s of hrSamples) {
+      if (s.bpm < min) min = s.bpm;
+      if (s.bpm > max) max = s.bpm;
+      sum += s.bpm;
+      if (s.bpm >= 158) z.peak += 1;
+      else if (s.bpm >= 134) z.cardio += 1;
+      else if (s.bpm >= 108) z.fatBurn += 1;
+      else z.below += 1;
+    }
+    hrSummary = { samples: hrSamples.length, minBpm: min, maxBpm: max, avgBpm: Math.round(sum / hrSamples.length), zoneMin: z };
+  }
+
+  // Personal baselines: exclude today for clean comparison against prior days
+  const prior14Dates = Array.from({ length: 14 }, (_, i) => shiftDateYmd(today, -(i + 1)));
+  const prior7Dates = prior14Dates.slice(0, 7);
+
+  const act14 = prior14Dates.map((d) => activityByDate.get(d)).filter((x): x is NonNullable<typeof x> => x != null && x.steps > 0);
+  const act7 = prior7Dates.map((d) => activityByDate.get(d)).filter((x): x is NonNullable<typeof x> => x != null && x.steps > 0);
+  const sleep14 = prior14Dates.map((d) => mainSleepByDate.get(d)).filter((x): x is NonNullable<typeof x> => x != null && x.duration_min > 0);
+  const vitals14 = prior14Dates.map((d) => vitalsByDate.get(d)).filter((x): x is NonNullable<typeof x> => x != null);
+  const loggedScores14 = prior14Dates.map((d) => scoresByDate.get(d)).filter((x): x is NonNullable<typeof x> => x != null && x.calories_in > 0);
+  const waterScores14 = prior14Dates.map((d) => scoresByDate.get(d)).filter((x): x is NonNullable<typeof x> => x != null && x.water_ml > 0);
+
+  const baselines = {
+    steps_7d_avg: round(avg(act7.map((a) => a.steps))),
+    steps_14d_avg: round(avg(act14.map((a) => a.steps))),
+    azm_14d_avg: round(avg(act14.map((a) => a.active_zone_minutes))),
+    active_burn_14d_avg: round(avg(act14.map((a) => a.active_burn_kcal))),
+    total_burn_14d_avg: round(avg(act14.map((a) => a.total_calories_kcal))),
+    sleep_min_14d_avg: round(avg(sleep14.map((s) => s.duration_min))),
+    deep_min_14d_avg: round(avg(sleep14.map((s) => s.deep_min))),
+    rem_min_14d_avg: round(avg(sleep14.map((s) => s.rem_min))),
+    sleep_eff_14d_avg: round(avg(sleep14.map((s) => s.efficiency_pct)), 1),
+    hrv_14d_avg: round(avg(vitals14.map((v) => v.hrv_ms)), 1),
+    rhr_14d_avg: round(avg(vitals14.map((v) => v.rhr_bpm)), 1),
+    spo2_14d_avg: round(avg(vitals14.map((v) => v.spo2_pct)), 1),
+    resp_14d_avg: round(avg(vitals14.map((v) => v.resp_rate)), 1),
+    kcal_in_14d_avg: round(avg(loggedScores14.map((s) => s.calories_in))),
+    protein_14d_avg: round(avg(loggedScores14.map((s) => s.protein_g)), 1),
+    fiber_14d_avg: round(avg(loggedScores14.map((s) => s.fiber_g)), 1),
+    net_deficit_14d_avg: round(avg(loggedScores14.map((s) => s.net_deficit_kcal))),
+    water_14d_avg: round(avg(waterScores14.map((s) => s.water_ml))),
+    days_with_meals_in_14d: loggedScores14.length,
+    days_with_sleep_in_14d: sleep14.length,
+    days_with_vitals_in_14d: vitals14.length
+  };
+
+  // Readiness-v2 (matches /api/today single source of truth)
+  const readinessComponents = [
+    { key: "sleep", label: "Sleep Efficiency", weight: 0.35, value: todaySleep?.efficiency_pct ?? null, unit: "%", ok: todaySleep?.efficiency_pct != null },
+    { key: "hrv", label: "Overnight HRV", weight: 0.35, value: todayVitals?.hrv_ms ?? null, unit: "ms", ok: todayVitals?.hrv_ms != null },
+    { key: "rhr", label: "Resting HR", weight: 0.2, value: todayVitals?.rhr_bpm ?? null, unit: "bpm", ok: todayVitals?.rhr_bpm != null },
+    { key: "spo2", label: "Blood Oxygen", weight: 0.1, value: todayVitals?.spo2_pct ?? null, unit: "%", ok: todayVitals?.spo2_pct != null }
+  ];
+  const coveragePct = Math.round(readinessComponents.filter((c) => c.ok).reduce((s, c) => s + c.weight, 0) * 100);
+  const readinessScore = todayScore?.custom_readiness_score != null ? Math.round(todayScore.custom_readiness_score) : null;
+  const readiness = {
+    version: "readiness-v2",
+    score: readinessScore,
+    label: readinessScore == null ? "Insufficient data" : readinessScore >= 80 ? "Ready to push" : readinessScore >= 60 ? "Good to train" : "Take it easy",
+    coveragePct,
+    components: readinessComponents
+  };
+
+  // Body metrics trend
+  const bodyRows = bodyRes.results || [];
+  const latestBody = bodyRows[0] || null;
+  const oldestBody = bodyRows.length > 1 ? bodyRows[bodyRows.length - 1] : null;
+  const weightDelta =
+    latestBody?.weight_kg != null && oldestBody?.weight_kg != null && latestBody.date !== oldestBody.date
+      ? round(latestBody.weight_kg - oldestBody.weight_kg, 2)
+      : null;
+
+  // Compact 7-day rolling ledger for trend questions
+  const recent7Ledger = Array.from({ length: 7 }, (_, i) => {
+    const d = shiftDateYmd(today, -i);
+    const a = activityByDate.get(d);
+    const s = scoresByDate.get(d);
+    const sl = mainSleepByDate.get(d);
+    const v = vitalsByDate.get(d);
+    return {
+      date: d,
+      steps: a?.steps ?? null,
+      azm: a?.active_zone_minutes ?? null,
+      burn: a?.total_calories_kcal ?? null,
+      kcalIn: s?.calories_in ?? null,
+      prot: s?.protein_g ?? null,
+      fib: s?.fiber_g ?? null,
+      water: s?.water_ml ?? null,
+      deficit: s?.net_deficit_kcal ?? null,
+      sleepMin: sl?.duration_min ?? null,
+      sleepEff: sl?.efficiency_pct ?? null,
+      hrv: v?.hrv_ms ?? null,
+      rhr: v?.rhr_bpm ?? null,
+      readiness: s?.custom_readiness_score ?? null,
+      streakOk: s?.streak_qualified ?? null
+    };
+  });
+
+  // Sync freshness summary
+  const syncRows = syncStateRes.results || [];
+  const allSync = syncRows.find((r) => r.metric_name === "all");
+  const syncAgeMin = allSync?.last_success_at
+    ? Math.max(0, Math.round((Date.now() - Date.parse(allSync.last_success_at)) / 60_000))
+    : null;
+
+  return {
+    ist,
+    today,
+    todayWeekday,
+    goals,
+    streak,
+    rules: rulesRes.results || [],
+    plans: plansRes.results || [],
+    todayAct,
+    todayScore,
+    todaySleep,
+    todayVitals,
+    hrSummary,
+    todayMeals: todayMealsRes.results || [],
+    todayHydration: todayHydrationRes.results || [],
+    recentWorkouts: recentWorkoutsRes.results || [],
+    latestBody,
+    oldestBody,
+    weightDelta,
+    baselines,
+    readiness,
+    recent7Ledger,
+    syncRows,
+    syncAgeMin,
+    history: (historyRes.results || []).reverse()
+  };
+}
+
+export async function askCoach(
+  env: Env,
+  userMessage: string,
+  imageBase64?: string,
+  imageMimeType = "image/jpeg"
+): Promise<CoachResponse> {
+  const ctx = await buildCoachContext(env);
+  const {
+    ist,
+    today,
+    todayWeekday,
+    goals,
+    streak,
+    rules,
+    plans,
+    todayAct,
+    todayScore,
+    todaySleep,
+    todayVitals,
+    hrSummary,
+    todayMeals,
+    todayHydration,
+    recentWorkouts,
+    latestBody,
+    oldestBody,
+    weightDelta,
+    baselines,
+    readiness,
+    recent7Ledger,
+    syncRows,
+    syncAgeMin,
+    history
+  } = ctx;
 
   const nowIso = new Date().toISOString();
   await env.DB.prepare(
     "INSERT INTO chat_messages (created_at, role, content, has_image) VALUES (?, 'user', ?, ?)"
-  ).bind(nowIso, userMessage, imageBase64 ? 1 : 0).run();
+  )
+    .bind(nowIso, userMessage, imageBase64 ? 1 : 0)
+    .run();
 
-  const rulesText = (rulesRes.results || [])
-    .map((r) => `- [${r.category}] ${r.title}: ${r.rule_text}`)
-    .join("\n");
-  const planText = (plansRes.results || [])
-    .map((p) => `- ${p.day_of_week} (${p.split_focus}, ${p.target_duration_min}): ${p.exercises_json}`)
+  const rulesText = rules.map((r) => `- [${r.category}] ${r.title}: ${r.rule_text}`).join("\n");
+  const planText = plans
+    .map((p) => {
+      const marker = p.day_of_week === todayWeekday ? " [TODAY]" : "";
+      return `- ${p.day_of_week}${marker} (${p.split_focus}, ${p.target_duration_min}): ${p.exercises_json}`;
+    })
     .join("\n");
 
-  const systemPrompt = `You are the user's personal Fitness Hub AI Coach (IST timezone: ${ist.dateStr}, ${String(ist.hour).padStart(2, "0")}:${String(ist.minute).padStart(2, "0")} IST).
+  const todayMealsText = todayMeals.length
+    ? todayMeals
+        .map(
+          (m) =>
+            `  - [${m.meal_type}] ${m.meal_name}: ${m.calories_kcal} kcal | P ${m.protein_g}g | C ${m.carbs_g}g | F ${m.fat_g}g | Fib ${m.fiber_g}g (${m.source})`
+        )
+        .join("\n")
+    : "  - (No meals logged yet today)";
+
+  const todayWaterText = todayHydration.length
+    ? todayHydration.map((h) => `  - ${h.volume_ml}ml (${h.drink_type}, ${h.source})`).join("\n")
+    : "  - (No hydration logged yet today)";
+
+  const workoutsText = recentWorkouts.length
+    ? recentWorkouts
+        .slice(0, 12)
+        .map(
+          (w) =>
+            `  - ${w.date}: ${w.name} (${w.exercise_type}) — ${w.duration_min} min, ${w.active_kcal} kcal${w.avg_hr ? `, avg HR ${w.avg_hr} bpm` : ""}${w.notes ? ` | ${w.notes}` : ""}`
+        )
+        .join("\n")
+    : "  - (No workouts in last 14 days)";
+
+  const syncText = syncRows.length
+    ? syncRows
+        .map((r) => `  - ${r.metric_name}: lastDate=${r.last_synced_date || "none"}, lastAt=${r.last_success_at || "never"}${r.notes ? ` (${r.notes})` : ""}`)
+        .join("\n")
+    : "  - (No sync_state rows yet)";
+
+  const systemPrompt = `You are the user's personal Fitness Hub AI Coach (IST: ${today} ${todayWeekday}, ${String(ist.hour).padStart(2, "0")}:${String(ist.minute).padStart(2, "0")} IST).
+You have LIVE grounded access to the user's entire Cloudflare D1 database synced from Google Health API v4.
+
+GROUNDING, ACCURACY & SAFETY RULES:
+- Cite exact dates, numbers, and units directly from the D1 context below. NEVER invent missing measurements.
+- If a metric is null/missing/stale, explicitly say it is unavailable or stale (never assume 0 means "no activity" if unsynced).
+- Clearly label meal photo estimates and wearable calorie burn estimates (~10–15% variance).
+- Never provide medical diagnoses; recommend consulting a clinician for persistent alarming vitals or symptoms.
+- For pure Q&A, comparisons, or trend analysis, ALWAYS set "draft": null. Only emit a "draft" when the user wants to log meals/water/workouts or modify the workout plan.
 
 STRICT PERSONAL RULES (from user):
 ${rulesText}
@@ -80,20 +401,45 @@ DAILY GOALS:
 - Protein: ${goals.daily_protein_g}g+
 - Fiber: ${goals.daily_fiber_min_g}–${goals.daily_fiber_goal_g}g (aim 30–35g)
 - Water: ${goals.daily_water_ml} ml (zero-sugar sodas DO NOT count!)
-- Steps: ${goals.daily_steps}
-- Net deficit streak rule: >=${goals.deficit_streak_min} kcal when calories > 0
+- Steps: ${goals.daily_steps} | Active Zone Min: ${goals.daily_active_zone_min} min | Sleep: ${goals.daily_sleep_hours}h
+- Net deficit streak rule: >=${goals.deficit_streak_min} kcal when calories > 0 (current streak: ${streak} days)
+- Target weight: ${goals.target_weight_kg} kg
 
-ACTIVE 5-DAY WORKOUT PLAN:
+ACTIVE 5-DAY WORKOUT PLAN (today is ${todayWeekday}):
 ${planText}
 
-CURRENT D1 SNAPSHOT TODAY (do NOT invent live Google data):
-Activity: ${JSON.stringify(todayAct || { steps: 0 })}
-Today's Totals & Custom Scores: ${JSON.stringify(todayScore || { calories_in: 0, protein_g: 0, fiber_g: 0, water_ml: 0 })}
+TODAY'S LIVE D1 TELEMETRY (${today}):
+- Activity: ${JSON.stringify(todayAct || { status: "not synced yet" })}
+- Totals & Scores: ${JSON.stringify(todayScore || { status: "no scores yet" })}
+- Readiness (${readiness.version}): score=${readiness.score ?? "null"} (${readiness.label}), coverage=${readiness.coveragePct}%, components=${JSON.stringify(readiness.components)}
+- Sleep (main session): ${JSON.stringify(todaySleep || { status: "no sleep synced" })}
+- Vitals: ${JSON.stringify(todayVitals || { status: "no vitals synced" })}
+- Intraday 1-min HR: ${JSON.stringify(hrSummary)}
+- Body metrics: latest=${JSON.stringify(latestBody)}, oldestInWindow=${JSON.stringify(oldestBody)}, weightDeltaKg=${weightDelta ?? "n/a"}
+
+TODAY'S LOGGED MEALS:
+${todayMealsText}
+
+TODAY'S LOGGED HYDRATION:
+${todayWaterText}
+
+PERSONAL 14-DAY BASELINES (prior 14 days, excluding today):
+${JSON.stringify(baselines)}
+Today vs 14d avg deltas: steps=${fmtDelta(todayAct?.steps, baselines.steps_14d_avg)}, AZM=${fmtDelta(todayAct?.active_zone_minutes, baselines.azm_14d_avg, "m")}, totalBurn=${fmtDelta(todayAct?.total_calories_kcal, baselines.total_burn_14d_avg, " kcal")}, sleep=${fmtDelta(todaySleep?.duration_min, baselines.sleep_min_14d_avg, "m")}, HRV=${fmtDelta(todayVitals?.hrv_ms, baselines.hrv_14d_avg, "ms", 1)}, RHR=${fmtDelta(todayVitals?.rhr_bpm, baselines.rhr_14d_avg, "bpm", 1)}
+
+LAST 7 DAYS LEDGER (newest first):
+${JSON.stringify(recent7Ledger)}
+
+RECENT WORKOUTS (last 14 days):
+${workoutsText}
+
+SYNC FRESHNESS (overall age: ${syncAgeMin == null ? "unknown" : `${syncAgeMin} min`}):
+${syncText}
 
 RESPONSE FORMAT:
 Respond ONLY with a valid JSON object matching this exact shape (no markdown fences):
 {
-  "reply": "Markdown text. For meals ALWAYS include the 6-column table: | Item | Kcal | Prot | Carb | Fat | Fib | with a TOTAL row, then 3 crisp sections: (1) Is Meal Ke Macros, (2) Aaj Ka Running Total, (3) Aaj Ke Remaining Macros. If photo/description is unclear, ask 2–4 short Yes/No questions instead of guessing and set draft=null.",
+  "reply": "Markdown text. For meals ALWAYS include the 6-column table: | Item | Kcal | Prot | Carb | Fat | Fib | with a TOTAL row, then 3 crisp sections: (1) Is Meal Ke Macros, (2) Aaj Ka Running Total, (3) Aaj Ke Remaining Macros. If photo/description is unclear, ask 2–4 short Yes/No questions instead of guessing and set draft=null. For analysis/trend questions, give sharp, grounded insights comparing today vs 14-day baselines.",
   "draft": null OR {
     "type": "logs",
     "meals": [{ "mealName": "...", "mealType": "BREAKFAST|LUNCH|DINNER|SNACK", "caloriesKcal": 0, "proteinGrams": 0, "carbsGrams": 0, "fatGrams": 0, "fiberGrams": 0 }],
@@ -115,12 +461,27 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
     const prot = Number(todayScore?.protein_g || 0);
     const fib = Number(todayScore?.fiber_g || 0);
     const water = Number(todayScore?.water_ml || 0);
-    reply = `**GEMINI_API_KEY is not configured yet on this Worker.**\n\nLive D1 Snapshot (${ist.dateStr}):\n- Calories In: **${cal} / ${goals.daily_calories_cap} kcal**\n- Protein: **${prot} / ${goals.daily_protein_g} g**\n- Fiber: **${fib} / ${goals.daily_fiber_goal_g} g**\n- Water: **${water} / ${goals.daily_water_ml} ml**\n\nOnce you add \`GEMINI_API_KEY\` in Cloudflare Worker settings, I'll parse meals, Choix Bowl photos, fiber, and workout plan swaps automatically.`;
+    const steps = todayAct?.steps ?? 0;
+    const azm = todayAct?.active_zone_minutes ?? 0;
+    const sleepH = todaySleep ? `${(todaySleep.duration_min / 60).toFixed(1)}h (${todaySleep.efficiency_pct}% eff)` : "—";
+    const hrvStr = todayVitals?.hrv_ms != null ? `${todayVitals.hrv_ms} ms (${fmtDelta(todayVitals.hrv_ms, baselines.hrv_14d_avg, " ms", 1)} vs 14d)` : "—";
+    const rhrStr = todayVitals?.rhr_bpm != null ? `${todayVitals.rhr_bpm} bpm (${fmtDelta(todayVitals.rhr_bpm, baselines.rhr_14d_avg, " bpm", 1)} vs 14d)` : "—";
+
+    reply =
+      `**GEMINI_API_KEY is not configured yet on this Worker.**\n\n` +
+      `Your AI Coach is already wired to your full D1 database — here is your live grounded snapshot (**${today}**, synced ${syncAgeMin == null ? "unknown" : `${syncAgeMin}m ago`}):\n` +
+      `- **Readiness (${readiness.version}):** ${readiness.score ?? "—"} (${readiness.label}, ${readiness.coveragePct}% coverage)\n` +
+      `- **Activity:** ${steps.toLocaleString()} / ${goals.daily_steps.toLocaleString()} steps · ${azm} / ${goals.daily_active_zone_min} zone min · Streak: ${streak}d\n` +
+      `- **Sleep & Vitals:** ${sleepH} · HRV ${hrvStr} · RHR ${rhrStr}\n` +
+      `- **Nutrition & Water:** ${cal} / ${goals.daily_calories_cap} kcal · ${prot} / ${goals.daily_protein_g}g P · ${fib} / ${goals.daily_fiber_goal_g}g Fib · ${water} / ${goals.daily_water_ml} ml\n` +
+      `- **14d Baselines:** ${baselines.steps_14d_avg ?? "—"} steps · ${baselines.sleep_min_14d_avg ? `${(baselines.sleep_min_14d_avg / 60).toFixed(1)}h` : "—"} sleep · ${baselines.hrv_14d_avg ?? "—"} ms HRV · ${recentWorkouts.length} workouts\n\n` +
+      `Add \`GEMINI_API_KEY\` as an encrypted Secret in **Cloudflare Worker Settings** to enable live Gemini reasoning, meal photo parsing, and 1-tap logging drafts.`;
   } else {
     const model = env.GEMINI_MODEL || "gemini-2.5-flash";
-    const historyContents = (historyRes.results || [])
-      .reverse()
-      .map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
+    const historyContents = history.map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.content }]
+    }));
 
     const userParts: Array<Record<string, unknown>> = [{ text: userMessage }];
     if (imageBase64) {
@@ -136,7 +497,7 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
         contents: [...historyContents, { role: "user", parts: userParts }],
         generationConfig: {
           temperature: 0.25,
-          maxOutputTokens: 1200,
+          maxOutputTokens: 2048,
           responseMimeType: "application/json"
         }
       })
@@ -166,7 +527,9 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
 
   const inserted = await env.DB.prepare(
     "INSERT INTO chat_messages (created_at, role, content, draft_json, confirmed) VALUES (?, 'assistant', ?, ?, 0)"
-  ).bind(new Date().toISOString(), reply, draft ? JSON.stringify(draft) : null).run();
+  )
+    .bind(new Date().toISOString(), reply, draft ? JSON.stringify(draft) : null)
+    .run();
 
   return {
     reply,
@@ -175,3 +538,4 @@ Respond ONLY with a valid JSON object matching this exact shape (no markdown fen
     messageId: Number(inserted.meta.last_row_id || 0)
   };
 }
+

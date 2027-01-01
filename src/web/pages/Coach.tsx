@@ -19,7 +19,7 @@ function renderSimpleMarkdown(md: string) {
 
   const flushTable = (key: number) => {
     if (tableBuf.length < 2) {
-      tableBuf.forEach((l, i) => blocks.push(<p key={`p-${key}-${i}`} className="text-xs leading-relaxed">{l}</p>));
+      tableBuf.forEach((l, i) => blocks.push(<p key={`p-${key}-${i}`} className="text-[14px] leading-relaxed">{l}</p>));
       tableBuf = [];
       return;
     }
@@ -29,7 +29,7 @@ function renderSimpleMarkdown(md: string) {
     const [head, ...body] = rows;
     blocks.push(
       <div key={`t-${key}`} className="overflow-x-auto">
-        <table>
+        <table className="text-[13px]">
           <thead>
             <tr>{head.map((h, i) => <th key={i}>{h}</th>)}</tr>
           </thead>
@@ -58,12 +58,12 @@ function renderSimpleMarkdown(md: string) {
             ? <strong key={pi}>{part.slice(2, -2)}</strong>
             : <span key={pi}>{part}</span>
         );
-        blocks.push(<p key={`l-${idx}`} className="text-xs sm:text-sm leading-relaxed">{formatted}</p>);
+        blocks.push(<p key={`l-${idx}`} className="text-[14px] leading-relaxed">{formatted}</p>);
       }
     }
   });
   if (tableBuf.length) flushTable(lines.length);
-  return <div className="coach-md space-y-1.5">{blocks}</div>;
+  return <div className="coach-md space-y-2">{blocks}</div>;
 }
 
 export default function CoachPage({ onLogged }: { onLogged: () => void }) {
@@ -137,23 +137,25 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
   return (
     <div className="space-y-3">
       <div>
-        <h1 className="text-xl font-bold">AI Health Coach</h1>
-        <p className="text-xs text-[var(--muted)]">Logs meals (incl. fiber &amp; Choix photos), water &amp; plan edits with 1-tap confirm.</p>
+        <h1 className="text-2xl font-bold tracking-tight">AI Health Coach</h1>
+        <p className="text-[13px] text-[var(--muted)]">Grounded in your live D1 history · meals, water &amp; plan edits with 1-tap confirm.</p>
       </div>
 
-      {error && <div className="rounded-xl border border-[var(--rose)]/50 bg-[var(--card)] p-2.5 text-xs text-[var(--rose)]">{error}</div>}
+      {error && <div className="rounded-xl border border-[var(--rose)]/50 bg-[var(--card)] p-3 text-[13px] text-[var(--rose)]">{error}</div>}
 
       {/* Quick Prompts */}
       <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
         {[
-          "Am I on track for my ≥700 kcal deficit & 120g protein?",
+          "Compare my sleep & HRV vs 14-day average",
+          "How am I tracking across steps, protein & water?",
+          "Summarize my recent workouts",
           "Log 500ml water",
           "Do I need soaked chia seeds tonight?"
         ].map((q) => (
           <button
             key={q}
             onClick={() => send(q)}
-            className="whitespace-nowrap px-3 py-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] text-xs hover:border-[var(--accent)] cursor-pointer"
+            className="whitespace-nowrap px-3.5 py-2 rounded-full border border-[var(--border)] bg-[var(--card)] text-[13px] hover:border-[var(--accent)] cursor-pointer"
           >
             {q}
           </button>
@@ -163,8 +165,8 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
       {/* Chat Messages */}
       <div className="space-y-3 min-h-[260px]">
         {messages.length === 0 && (
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-xs text-[var(--muted)] leading-relaxed">
-            Try typing <em>"Had 2 boiled eggs, 1 bowl dal, and 500ml water"</em> or tap the camera button to upload a <strong>Choix Bowl / menu board photo</strong>. I'll show the 6-column fiber table and wait for your 1-tap confirmation before writing anything!
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 text-[14px] text-[var(--muted)] leading-relaxed">
+            Try asking <em>"Compare my sleep &amp; HRV vs 14-day average"</em>, typing <em>"Had 2 boiled eggs, 1 bowl dal, and 500ml water"</em>, or tapping the camera button to upload a <strong>Choix Bowl / menu board photo</strong>. I'll wait for your 1-tap confirmation before writing anything!
           </div>
         )}
         {messages.map((m) => {
@@ -174,7 +176,7 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
           }
           return (
             <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-              <div className={`max-w-[92%] rounded-2xl p-3.5 border space-y-2.5 ${
+              <div className={`max-w-[92%] rounded-2xl p-4 border space-y-2.5 ${
                 m.role === "user"
                   ? "bg-[var(--card-2)] border-[var(--accent)]/40"
                   : "bg-[var(--card)] border-[var(--border)]"
@@ -182,16 +184,16 @@ export default function CoachPage({ onLogged }: { onLogged: () => void }) {
                 {renderSimpleMarkdown(m.content)}
                 {draft && (
                   <div className="rounded-xl p-3 border border-[var(--accent)]/50 bg-[var(--card-2)] space-y-2">
-                    <div className="text-xs font-bold text-[var(--accent)]">
+                    <div className="text-[13px] font-bold text-[var(--accent)]">
                       {m.confirmed === 1 ? "Confirmed & Saved ✓" : "Draft Ready — Review & Confirm"}
                     </div>
                     {m.confirmed !== 1 && (
                       <button
                         disabled={confirmingId === m.id}
                         onClick={() => confirmDraft(m.id)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-[#04140e] text-xs font-bold cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-[#04140e] text-[13px] font-bold cursor-pointer disabled:opacity-50"
                       >
-                        <Check className="w-3.5 h-3.5" />
+                        <Check className="w-4 h-4" />
                         {confirmingId === m.id ? "Saving…" : "Confirm & Save to Google Health + D1"}
                       </button>
                     )}
