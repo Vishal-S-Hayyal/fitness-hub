@@ -616,34 +616,16 @@ ${JSON.stringify(recent7Ledger)}
 RECENT WORKOUTS:
 ${workoutsText}
 
-MEMORY:
+MEMORY (rolling context from previous threads):
 ${JSON.stringify(coachMemory)}
 
 SYNC FRESHNESS (${syncAgeMin == null ? "unknown" : `${syncAgeMin} min`}):
 ${syncText}
 
-Respond ONLY with a valid JSON object (no markdown fences):
-{
-  "reply": "Clean natural response. Include the 6-column table (| Item | Kcal | Prot | Carb | Fat | Fib | + TOTAL row) for meal or full-day breakdowns.",
-  "draft": null OR {
-    "type": "logs",
-    "meals": [{ "mealName": "...", "mealType": "BREAKFAST|LUNCH|DINNER|SNACK", "caloriesKcal": 0, "proteinGrams": 0, "carbsGrams": 0, "fatGrams": 0, "fiberGrams": 0, "ingredients": [{ "name": "...", "caloriesKcal": 0, "proteinGrams": 0, "carbsGrams": 0, "fatGrams": 0, "fiberGrams": 0 }] }],
-    "hydration": [{ "volumeMl": 500, "drinkType": "water|chia_water" }],
-    "workouts": [{ "name": "...", "exerciseType": "STRENGTH_TRAINING", "durationMin": 60, "notes": "..." }]
-  } OR {
-    "type": "delete_meals",
-    "deleteMeals": [{ "id": "EXACT_ID_FROM_TODAY_LOGGED_MEALS", "mealName": "...", "caloriesKcal": 0 }]
-  } OR {
-    "type": "plan_update",
-    "planUpdate": { "dayOfWeek": "Mon|Tue|Wed|Thu|Fri|Sat|Sun", "addExercise": { "name": "...", "weightNote": "...", "status": "add" }, "removeExerciseName": "..." }
-  },
-  "memoryUpdate": null OR {
-    "summary": "...",
-    "addPreferences": ["..."],
-    "openThreads": ["..."],
-    "addDecision": "..."
-  }
-}`;
+TOOLS:
+- Respond naturally in plain markdown (do NOT wrap your reply in JSON).
+- Only call \`draft_log_entry\`, \`draft_delete_meals\`, or \`draft_plan_update\` when the user wants to log, delete, or edit something. Never call them for simple Q&A.
+- Call \`update_coach_memory\` silently only when you learn a durable preference, ongoing goal, or key decision worth remembering across future chats.`;
 
   let reply = "";
   let draft: CoachDraft | null = null;
@@ -733,16 +715,142 @@ Respond ONLY with a valid JSON object (no markdown fences):
     let lastStatus = 0;
     let succeeded = false;
 
+    const COACH_TOOLS = [
+      {
+        functionDeclarations: [
+          {
+            name: "draft_log_entry",
+            description: "Create an approval card to log one or more meals, hydration, and/or workouts for today.",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                meals: {
+                  type: "ARRAY",
+                  items: {
+                    type: "OBJECT",
+                    properties: {
+                      mealName: { type: "STRING" },
+                      mealType: { type: "STRING", enum: ["BREAKFAST", "LUNCH", "DINNER", "SNACK"] },
+                      caloriesKcal: { type: "NUMBER" },
+                      proteinGrams: { type: "NUMBER" },
+                      carbsGrams: { type: "NUMBER" },
+                      fatGrams: { type: "NUMBER" },
+                      fiberGrams: { type: "NUMBER" },
+                      ingredients: {
+                        type: "ARRAY",
+                        items: {
+                          type: "OBJECT",
+                          properties: {
+                            name: { type: "STRING" },
+                            caloriesKcal: { type: "NUMBER" },
+                            proteinGrams: { type: "NUMBER" },
+                            carbsGrams: { type: "NUMBER" },
+                            fatGrams: { type: "NUMBER" },
+                            fiberGrams: { type: "NUMBER" }
+                          },
+                          required: ["name", "caloriesKcal", "proteinGrams", "carbsGrams", "fatGrams", "fiberGrams"]
+                        }
+                      }
+                    },
+                    required: ["mealName", "mealType", "caloriesKcal", "proteinGrams", "carbsGrams", "fatGrams", "fiberGrams"]
+                  }
+                },
+                hydration: {
+                  type: "ARRAY",
+                  items: {
+                    type: "OBJECT",
+                    properties: {
+                      volumeMl: { type: "NUMBER" },
+                      drinkType: { type: "STRING", enum: ["water", "chia_water"] }
+                    },
+                    required: ["volumeMl", "drinkType"]
+                  }
+                },
+                workouts: {
+                  type: "ARRAY",
+                  items: {
+                    type: "OBJECT",
+                    properties: {
+                      name: { type: "STRING" },
+                      exerciseType: { type: "STRING" },
+                      durationMin: { type: "NUMBER" },
+                      notes: { type: "STRING" }
+                    },
+                    required: ["name", "exerciseType", "durationMin"]
+                  }
+                }
+              }
+            }
+          },
+          {
+            name: "draft_delete_meals",
+            description: "Create a cautious delete approval card using exact meal IDs from TODAY'S LOGGED MEALS.",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                deleteMeals: {
+                  type: "ARRAY",
+                  items: {
+                    type: "OBJECT",
+                    properties: {
+                      id: { type: "STRING" },
+                      mealName: { type: "STRING" },
+                      caloriesKcal: { type: "NUMBER" }
+                    },
+                    required: ["id", "mealName"]
+                  }
+                }
+              },
+              required: ["deleteMeals"]
+            }
+          },
+          {
+            name: "draft_plan_update",
+            description: "Create an approval card to add or remove an exercise in the active 5-day workout plan.",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                dayOfWeek: { type: "STRING", enum: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] },
+                removeExerciseName: { type: "STRING" },
+                addExercise: {
+                  type: "OBJECT",
+                  properties: {
+                    name: { type: "STRING" },
+                    weightNote: { type: "STRING" },
+                    status: { type: "STRING", enum: ["keep", "add", "stop"] }
+                  },
+                  required: ["name", "weightNote", "status"]
+                }
+              },
+              required: ["dayOfWeek"]
+            }
+          },
+          {
+            name: "update_coach_memory",
+            description: "Silently persist durable user preferences, rolling summary, open threads, or decisions across chats.",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                summary: { type: "STRING" },
+                addPreferences: { type: "ARRAY", items: { type: "STRING" } },
+                openThreads: { type: "ARRAY", items: { type: "STRING" } },
+                addDecision: { type: "STRING" }
+              }
+            }
+          }
+        ]
+      }
+    ];
+
     const apiKeyToUse = apiKey;
     const callModel = (modelName: string, includeThinking = true) => {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKeyToUse)}`;
       const isFlashLite = /flash-lite/i.test(modelName);
       const generationConfig: Record<string, unknown> = {
-        maxOutputTokens: 4096,
-        responseMimeType: "application/json"
+        maxOutputTokens: 4096
       };
-      // Gemini Helium defaults to HIGH thinking, which can hang 60s+ and exhaust small output caps.
-      // Use LOW for fast, responsive coaching chat without requiring thought-signature replay.
+      // Gemini Helium defaults to HIGH thinking, which can hang 60s+.
+      // Use LOW for fast, natural Gemini-app-like replies.
       if (includeThinking && !isFlashLite) {
         generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
       }
@@ -753,6 +861,8 @@ Respond ONLY with a valid JSON object (no markdown fences):
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents: [...historyContents, { role: "user", parts: userParts }],
+          tools: COACH_TOOLS,
+          toolConfig: { functionCallingConfig: { mode: "AUTO" } },
           generationConfig
         })
       });
@@ -817,28 +927,71 @@ Respond ONLY with a valid JSON object (no markdown fences):
 
       if (resp.ok) {
         const json = (await resp.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{
+                text?: string;
+                functionCall?: { name?: string; args?: Record<string, unknown> };
+              }>;
+            };
+          }>;
         };
-        const rawText = json.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim() || "";
+        const parts = json.candidates?.[0]?.content?.parts || [];
+        const textParts = parts.map((p) => p.text || "").join("").trim();
         modelUsed = candidate;
         succeeded = true;
         if (i > 0) {
           logJson("info", "gemini_coach_fallback_ok", { from: primaryModel, to: candidate });
         }
-        try {
-          const cleaned = rawText.replace(/^```json\s*/i, "").replace(/```$/, "").trim();
-          const parsed = JSON.parse(cleaned) as {
-            reply?: string;
-            draft?: CoachDraft | null;
-            memoryUpdate?: CoachMemoryUpdate | null;
-          };
-          reply = parsed.reply || rawText;
-          draft = parsed.draft || null;
-          memoryUpdate = parsed.memoryUpdate || null;
-        } catch {
-          reply = rawText || "Could not parse AI Coach response.";
-          draft = null;
+
+        // Parse native function calls alongside natural text reply
+        for (const part of parts) {
+          const fc = part.functionCall;
+          if (!fc?.name) continue;
+          const args = (fc.args || {}) as Record<string, unknown>;
+          if (fc.name === "draft_log_entry") {
+            const meals = Array.isArray(args.meals) ? (args.meals as CoachDraft["meals"]) : undefined;
+            const hydration = Array.isArray(args.hydration) ? (args.hydration as CoachDraft["hydration"]) : undefined;
+            const workouts = Array.isArray(args.workouts) ? (args.workouts as CoachDraft["workouts"]) : undefined;
+            if ((meals && meals.length) || (hydration && hydration.length) || (workouts && workouts.length)) {
+              draft = { type: "logs", meals, hydration, workouts };
+            }
+          } else if (fc.name === "draft_delete_meals") {
+            const deleteMeals = Array.isArray(args.deleteMeals) ? (args.deleteMeals as CoachDraft["deleteMeals"]) : undefined;
+            if (deleteMeals && deleteMeals.length) {
+              draft = { type: "delete_meals", deleteMeals };
+            }
+          } else if (fc.name === "draft_plan_update" && typeof args.dayOfWeek === "string") {
+            draft = {
+              type: "plan_update",
+              planUpdate: {
+                dayOfWeek: args.dayOfWeek,
+                removeExerciseName: typeof args.removeExerciseName === "string" ? args.removeExerciseName : undefined,
+                addExercise: args.addExercise as NonNullable<CoachDraft["planUpdate"]>["addExercise"]
+              }
+            };
+          } else if (fc.name === "update_coach_memory") {
+            memoryUpdate = {
+              summary: typeof args.summary === "string" ? args.summary : undefined,
+              addPreferences: Array.isArray(args.addPreferences) ? (args.addPreferences as string[]) : undefined,
+              openThreads: Array.isArray(args.openThreads) ? (args.openThreads as string[]) : undefined,
+              addDecision: typeof args.addDecision === "string" ? args.addDecision : undefined
+            };
+          }
         }
+
+        if (textParts) {
+          reply = textParts;
+        } else if (draft?.type === "logs") {
+          reply = "I've prepared your log draft below — review the slot and macros, then tap **Confirm & Save**.";
+        } else if (draft?.type === "delete_meals") {
+          reply = "I've prepared the delete confirmation below — double-check before confirming.";
+        } else if (draft?.type === "plan_update") {
+          reply = "I've prepared the workout plan update below for your approval.";
+        } else {
+          reply = "Got it — let me know if you want me to break down a meal or check any metric.";
+        }
+
         if (memoryUpdate) {
           await saveCoachMemory(env, mergeCoachMemory(coachMemory, memoryUpdate, today)).catch(() => {});
         }
