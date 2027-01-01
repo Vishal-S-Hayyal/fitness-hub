@@ -598,6 +598,7 @@ export default function CoachPage({
     try { return localStorage.getItem("fh_coach_model") || ""; } catch { return ""; }
   });
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [lastModelUsed, setLastModelUsed] = useState<string | null>(null);
   const [img, setImg] = useState<{ base64: string; mimeType: string; name: string; dataUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
@@ -934,7 +935,7 @@ export default function CoachPage({
     localStorage.setItem(PENDING_KEY, String(Date.now()));
     setMessages((prev) => [...prev, { id: tempId, role: "user", content: text, has_image: currentImg ? 1 : 0 }]);
     try {
-      await apiFetch("/api/coach/chat", {
+      const out = await apiFetch<{ modelUsed?: string }>("/api/coach/chat", {
         method: "POST",
         body: JSON.stringify({
           message: text,
@@ -943,6 +944,7 @@ export default function CoachPage({
           model: selectedModel || undefined
         })
       });
+      if (out?.modelUsed) setLastModelUsed(out.modelUsed);
       localStorage.removeItem(PENDING_KEY);
       stopPolling();
       setSending(false);
@@ -1229,7 +1231,7 @@ export default function CoachPage({
                 ];
                 const cur = models.find((x) => x.id === selectedModel) || models[0];
                 return (
-                  <div className="relative">
+                  <div className="relative flex items-center gap-1.5">
                     <button
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
@@ -1240,6 +1242,11 @@ export default function CoachPage({
                       <span>{cur.label}</span>
                       <ChevronUp className={`w-3.5 h-3.5 text-[var(--muted)] transition-transform ${modelMenuOpen ? "" : "rotate-180"}`} />
                     </button>
+                    {lastModelUsed && (
+                      <span className="text-[10px] font-medium text-[var(--muted)] tabular truncate max-w-[84px]" title={`Last answered by ${lastModelUsed}`}>
+                        {lastModelUsed.replace(/^gemini-/, "")}
+                      </span>
+                    )}
                     {modelMenuOpen && (
                       <div
                         className="absolute bottom-10 left-0 w-48 rounded-2xl border border-[var(--border)] shadow-2xl p-1.5 z-40 space-y-0.5"
