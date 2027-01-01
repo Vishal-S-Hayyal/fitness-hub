@@ -230,7 +230,7 @@ export async function runIncrementalSync(
   // - sleep: sleep.interval.end_time (physical)
   // - exercise: exercise.interval.civil_start_time (civil date only!)
   // - nutrition-log / hydration-log: no filter (newest first pageSize=100 avoids INVALID_DATA_POINT_FILTER_DATA_TYPE_MEMBER)
-  const [sleepRes, exerciseRes, nutRes, hydRes, rhrRes, hrvRes, spo2Res, respRes, vo2Res, tempRes, wtRes, bfRes] =
+  const [sleepRes, exerciseRes, nutRes, hydRes, rhrRes, hrvRes, spo2Res, respRes, vo2Res, tempRes, wtRes, bfRes, hrRes] =
     await Promise.all([
       fetchReconcilePaginated(accessToken, "sleep", `sleep.interval.end_time >= "${startIso}" AND sleep.interval.end_time < "${endIso}"`, 25, 2),
       fetchReconcilePaginated(accessToken, "exercise", `exercise.interval.civil_start_time >= "${startDate}" AND exercise.interval.civil_start_time < "${endDateExclusive}"`, 25, 2),
@@ -243,8 +243,47 @@ export async function runIncrementalSync(
       fetchReconcilePaginated(accessToken, "daily-vo2-max", undefined, 15, 1),
       fetchReconcilePaginated(accessToken, "daily-sleep-temperature-derivations", undefined, 15, 1),
       fetchReconcilePaginated(accessToken, "weight", undefined, 20, 1),
-      fetchReconcilePaginated(accessToken, "body-fat", undefined, 20, 1)
+      fetchReconcilePaginated(accessToken, "body-fat", undefined, 20, 1),
+      fetchReconcilePaginated(accessToken, "heart-rate", `heart_rate.sample_time.physical_time >= "${shiftDateYmd(istToday, -1)}T00:00:00.000Z" AND heart_rate.sample_time.physical_time < "${endIso}"`, 1000, 1)
     ]);
+
+  // Persist compact 5-min intraday HR samples for V Profile graph
+  if (hrRes.dataPoints.length > 0) {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS heart_rate_samples (
+        date TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        bpm INTEGER NOT NULL,
+        PRIMARY KEY (date, ts)
+      )`
+    ).run();
+    const bucketMap = new Map<string, { date: string; ts: string; sum: number; cnt: number }>();
+    for (const dp of hrRes.dataPoints) {
+      const hr = (dp.heartRate as Record<string, unknown>) || dp;
+      const st = (hr.sampleTime as Record<string, unknown>) || {};
+      const physical = String(st.physicalTime || dp.sampleTime || "");
+      const bpm = extractNumber(hr, ["beatsPerMinute", "bpm", "value"]);
+      if (!physical || !bpm || bpm < 30 || bpm > 230) continue;
+      const ms = Date.parse(physical);
+      if (Number.isNaN(ms)) continue;
+      const bucketMs = Math.floor(ms / (5 * 60_000)) * (5 * 60_000);
+      const bucketIso = new Date(bucketMs).toISOString();
+      const istMs = bucketMs + 5.5 * 3600_000;
+      const dateStr = new Date(istMs).toISOString().slice(0, 10);
+      const key = `${dateStr}|${bucketIso}`;
+      const cur = bucketMap.get(key);
+      if (cur) { cur.sum += bpm; cur.cnt += 1; }
+      else bucketMap.set(key, { date: dateStr, ts: bucketIso, sum: bpm, cnt: 1 });
+    }
+    const stmt = env.DB.prepare(
+      "INSERT OR REPLACE INTO heart_rate_samples (date, ts, bpm) VALUES (?, ?, ?)"
+    );
+    const batch = Array.from(bucketMap.values()).map((b) => stmt.bind(b.date, b.ts, Math.round(b.sum / b.cnt)));
+    for (let i = 0; i < batch.length; i += 80) {
+      await env.DB.batch(batch.slice(i, i + 80));
+    }
+    rowsUpserted += batch.length;
+  }
 
   // Log lightweight key shapes (zero personal values!) for quick remote debugging
   logJson("info", "sync_shapes", {

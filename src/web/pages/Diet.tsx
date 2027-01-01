@@ -134,12 +134,13 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
       <section className="fh-card rounded-3xl p-4 space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <div className="text-[13px] text-[var(--muted)] font-medium flex items-center gap-1.5 mb-0.5">
+            <div className="text-[13px] text-[var(--muted)] font-medium flex items-center gap-2 mb-1">
               <span>Calorie Cap</span>
-              <span className="inline-flex items-center gap-1 tabular">
-                <button onClick={() => setDayOffset((d) => Math.min(30, d + 1))} className="w-6 h-6 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[15px] leading-none" aria-label="Previous day">‹</button>
-                <span className="text-[12.5px]">{dayOffset === 0 ? "Today" : selectedDate}</span>
-                <button onClick={() => setDayOffset((d) => Math.max(0, d - 1))} disabled={dayOffset === 0} className="w-6 h-6 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[15px] leading-none disabled:opacity-30" aria-label="Next day">›</button>
+              <span className="inline-flex items-center gap-1.5 tabular">
+                <button onClick={() => setDayOffset((d) => Math.min(30, d + 1))} className="w-8 h-8 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[18px] leading-none" aria-label="Previous day">‹</button>
+                <span className="text-[13px] font-semibold">{dayOffset === 0 ? "Today" : selectedDate}</span>
+                <button onClick={() => setDayOffset((d) => Math.max(0, d - 1))} disabled={dayOffset === 0} className="w-8 h-8 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[18px] leading-none disabled:opacity-30" aria-label="Next day">›</button>
+                <button onClick={() => setDayOffset(0)} disabled={dayOffset === 0} className="w-8 h-8 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[13px] leading-none disabled:opacity-30" aria-label="Back to today">↺</button>
               </span>
             </div>
             <div className="text-[28px] font-extrabold tabular leading-tight">
@@ -233,7 +234,19 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
       <section className="fh-card rounded-3xl p-4 space-y-2.5">
         <div className="text-xs font-bold">Meals ({data?.meals?.length || 0})</div>
         {(data?.meals || []).length === 0 ? (
-          <div className="text-xs text-[var(--muted)] py-2 text-center">No meals logged for {selectedDate}. Use ✦ AI Mentor to log meals from text or photo.</div>
+          <div className="text-[13.5px] text-[var(--muted)] py-3 text-center space-y-2.5">
+            <div>No meals logged for {selectedDate} yet.</div>
+            {dayOffset === 0 && (
+              <button
+                type="button"
+                onClick={() => setDayOffset(1)}
+                className="px-4 py-2 rounded-full fh-soft text-[13px] font-bold cursor-pointer border-0"
+                style={{ color: "var(--teal)" }}
+              >
+                ‹ View yesterday&apos;s meals
+              </button>
+            )}
+          </div>
         ) : (
           (data?.meals || []).map((m) => (
             <div key={m.id} className="flex justify-between items-center border-b last:border-0 pb-2 last:pb-0 text-xs" style={{ borderColor: "var(--border)" }}>

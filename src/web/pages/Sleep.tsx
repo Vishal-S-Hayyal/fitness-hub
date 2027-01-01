@@ -136,16 +136,16 @@ export default function SleepPage({ refreshTick, onOpenVProfile }: Props) {
             >
               ›
             </button>
-            {offset > 0 && (
-              <button
-                type="button"
-                onClick={() => setOffset(0)}
-                className="w-9 h-9 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0"
-                aria-label="Back to latest"
-              >
-                <RotateCcw className="w-4 h-4 text-[var(--muted)]" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setOffset(0)}
+              disabled={offset === 0}
+              className="w-9 h-9 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 disabled:opacity-30"
+              aria-label="Back to latest"
+              title="Back to latest"
+            >
+              <RotateCcw className="w-4 h-4 text-[var(--muted)]" />
+            </button>
           </div>
         </div>
 

@@ -66,6 +66,14 @@ export default function App() {
   const [vSel, setVSel] = useState<"hrv" | "rhr" | "spo2" | "temp" | "resp">("hrv");
   const [vitalsList, setVitalsList] = useState<VitalRow[]>([]);
   const [latestWeight, setLatestWeight] = useState<number | null>(null);
+  const [hrData, setHrData] = useState<{
+    date: string;
+    samples: Array<{ ts: string; bpm: number }>;
+    min: number;
+    max: number;
+    avg: number;
+    zones: { below: number; fatBurn: number; cardio: number; peak: number };
+  } | null>(null);
   const vOpenYRef = useRef(0);
   const vOpenedAtRef = useRef(0);
 
@@ -108,6 +116,16 @@ export default function App() {
         const w = (res.body || []).find((b) => b.weight_kg != null)?.weight_kg ?? null;
         setLatestWeight(w);
       })
+      .catch(() => {});
+    apiFetch<{
+      date: string;
+      samples: Array<{ ts: string; bpm: number }>;
+      min: number;
+      max: number;
+      avg: number;
+      zones: { below: number; fatBurn: number; cardio: number; peak: number };
+    }>("/api/heart-rate")
+      .then(setHrData)
       .catch(() => {});
   }, [auth.authenticated, refreshTick]);
 
@@ -176,7 +194,11 @@ export default function App() {
         showToast(res.errors.length > 0 ? `Synced ${res.rowsUpserted} rows (${res.errors.length} warn)` : `Synced live (${res.rowsUpserted} rows) ✓`);
       }
     } catch (e) {
-      if (triggerType === "manual") showToast(`Sync failed: ${e instanceof Error ? e.message : "Error"}`);
+      if (triggerType === "manual") {
+        const raw = e instanceof Error ? e.message : "Error";
+        const isHtmlBlock = raw.includes("<html") || raw.includes("ns-template-wrap") || (raw.includes("403") && raw.includes("<"));
+        showToast(isHtmlBlock ? "Sync blocked by network/proxy (403) — 30m auto-sync still runs" : `Sync failed: ${raw.slice(0, 80)}`);
+      }
     } finally {
       setSyncing(false);
     }
@@ -418,14 +440,76 @@ export default function App() {
             )}
             <div className="text-[10px] text-[var(--muted)]">{activeVital.note} · Resp excluded from readiness</div>
           </div>
+          {/* Intraday Heart Rate Graph with Vertical HR Zone Bands */}
+          <div className="fh-soft rounded-2xl p-3 space-y-2">
+            <div className="flex items-center justify-between text-[12px]">
+              <strong className="text-[var(--text)]">Heart Rate Today</strong>
+              {hrData && hrData.samples.length > 0 ? (
+                <span className="tabular text-[var(--muted)]">
+                  <strong style={{ color: "var(--rose)" }}>{hrData.min}–{hrData.max}</strong> bpm · avg {hrData.avg}
+                </span>
+              ) : (
+                <span className="text-[var(--muted)]">5-min stream</span>
+              )}
+            </div>
+            {hrData && hrData.samples.length > 1 ? (() => {
+              const pts = hrData.samples;
+              const minY = Math.max(40, Math.min(hrData.min, 55));
+              const maxY = Math.min(200, Math.max(hrData.max, 165));
+              const spanY = Math.max(20, maxY - minY);
+              const W = 280;
+              const H = 84;
+              const xAt = (i: number) => (i / Math.max(1, pts.length - 1)) * W;
+              const yAt = (bpm: number) => H - ((bpm - minY) / spanY) * (H - 8) - 4;
+              const dPath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yAt(p.bpm).toFixed(1)}`).join(" ");
+              const zoneBands = [
+                { label: "Peak", lo: 158, hi: maxY, color: "rgba(244,63,94,0.16)" },
+                { label: "Cardio", lo: 134, hi: 158, color: "rgba(251,146,60,0.16)" },
+                { label: "Fat Burn", lo: 108, hi: 134, color: "rgba(250,204,21,0.14)" },
+                { label: "Below", lo: minY, hi: 108, color: "rgba(56,189,248,0.10)" }
+              ];
+              return (
+                <div className="space-y-1.5">
+                  <div className="flex items-stretch gap-1.5">
+                    <div className="w-8 flex flex-col justify-between text-[9.5px] font-semibold text-[var(--muted)] tabular text-right py-0.5 leading-none shrink-0">
+                      <span>{maxY}</span>
+                      <span>134</span>
+                      <span>108</span>
+                      <span>{minY}</span>
+                    </div>
+                    <svg viewBox={`0 0 ${W} ${H}`} className="flex-1 h-[84px] rounded-xl overflow-hidden">
+                      {zoneBands.map((z) => {
+                        const top = Math.max(0, yAt(Math.min(maxY, z.hi)));
+                        const bot = Math.min(H, yAt(Math.max(minY, z.lo)));
+                        if (bot <= top) return null;
+                        return <rect key={z.label} x="0" y={top} width={W} height={bot - top} fill={z.color} />;
+                      })}
+                      <path d={dPath} fill="none" stroke="var(--rose)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 text-center text-[10px] font-semibold tabular">
+                    <span style={{ color: "var(--sky)" }}>Below {hrData.zones.below * 5}m</span>
+                    <span style={{ color: "var(--amber)" }}>Fat {hrData.zones.fatBurn * 5}m</span>
+                    <span style={{ color: "var(--orange)" }}>Cardio {hrData.zones.cardio * 5}m</span>
+                    <span style={{ color: "var(--rose)" }}>Peak {hrData.zones.peak * 5}m</span>
+                  </div>
+                </div>
+              );
+            })() : (
+              <div className="text-[11.5px] text-[var(--muted)] py-2 text-center">
+                No intraday HR samples stored yet — next 30m sync will populate it.
+              </div>
+            )}
+          </div>
+
           <div className="fh-soft rounded-2xl p-3 flex items-center justify-between text-xs">
             <div>
-              <div className="text-[10px] text-[var(--muted)]">Latest Weight</div>
+              <div className="text-[10.5px] text-[var(--muted)]">Latest Weight</div>
               <strong className="text-sm tabular">{latestWeight != null ? `${latestWeight} kg` : "—"}</strong>
             </div>
             <button
               onClick={() => { setVOpen(false); navigate("/vitals"); }}
-              className="px-2.5 py-1.5 rounded-full text-[10px] font-bold cursor-pointer border-0"
+              className="px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer border-0"
               style={{ background: "var(--teal)", color: dark ? "#041514" : "#ffffff" }}
             >
               Details ›

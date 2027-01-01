@@ -504,13 +504,48 @@ app.post("/api/coach/confirm/:messageId", async (c) => {
   return c.json({ confirmed: true, saved });
 });
 
+// --- Intraday Heart Rate (for V Profile graph with vertical HR zones) ---
+app.get("/api/heart-rate", async (c) => {
+  const date = c.req.query("date") || getISTParts().dateStr;
+  await c.env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS heart_rate_samples (
+      date TEXT NOT NULL,
+      ts TEXT NOT NULL,
+      bpm INTEGER NOT NULL,
+      PRIMARY KEY (date, ts)
+    )`
+  ).run();
+  const rows = await c.env.DB.prepare(
+    "SELECT ts, bpm FROM heart_rate_samples WHERE date = ? ORDER BY ts ASC"
+  ).bind(date).all<{ ts: string; bpm: number }>();
+  const samples = rows.results || [];
+  let min = 0, max = 0, avg = 0;
+  const zones = { below: 0, fatBurn: 0, cardio: 0, peak: 0 };
+  if (samples.length) {
+    min = samples[0].bpm;
+    max = samples[0].bpm;
+    let sum = 0;
+    for (const s of samples) {
+      if (s.bpm < min) min = s.bpm;
+      if (s.bpm > max) max = s.bpm;
+      sum += s.bpm;
+      if (s.bpm >= 158) zones.peak += 1;
+      else if (s.bpm >= 134) zones.cardio += 1;
+      else if (s.bpm >= 108) zones.fatBurn += 1;
+      else zones.below += 1;
+    }
+    avg = Math.round(sum / samples.length);
+  }
+  return c.json({ date, samples, min, max, avg, zones });
+});
+
 // Fallback: serve React SPA static assets
 app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
 export default {
   fetch: app.fetch,
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    // 15-minute incremental background sync (keeps D1 fresh & records audit run)
-    ctx.waitUntil(runIncrementalSync(env, "cron", 2));
+    // 30-minute rolling sync covering 30 days of all supported Google Health metrics
+    ctx.waitUntil(runIncrementalSync(env, "cron", 30));
   }
 } satisfies ExportedHandler<Env>;

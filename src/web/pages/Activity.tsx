@@ -86,17 +86,16 @@ function PeriodNav({
       >
         ›
       </button>
-      {offset > 0 && (
-        <button
-          type="button"
-          onClick={onReset}
-          className={`${size === "md" ? "w-9 h-9" : "w-8 h-8"} rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0`}
-          aria-label="Back to today"
-          title="Back to today"
-        >
-          <RotateCcw className="w-4 h-4 text-[var(--muted)]" />
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={onReset}
+        disabled={offset === 0}
+        className={`${size === "md" ? "w-9 h-9" : "w-8 h-8"} rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 disabled:opacity-30`}
+        aria-label="Back to today"
+        title="Back to today"
+      >
+        <RotateCcw className="w-4 h-4 text-[var(--muted)]" />
+      </button>
     </div>
   );
 }
@@ -110,6 +109,7 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
   const [workouts, setWorkouts] = useState<WorkoutRow[]>([]);
   const [detected, setDetected] = useState<DetectedRow[]>([]);
   const [readyOpen, setReadyOpen] = useState(false);
+  const [selectedMetric, setSelectedMetric] = useState<"dist" | "active" | "total">("dist");
 
   // Independent period offsets per metric so each card browses freely
   const [stepsOffset, setStepsOffset] = useState(0);
@@ -258,11 +258,11 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
         />
       </section>
 
-      {/* 2. Separate Pills/Cards for Distance, Active Burn, Total Burn (each with ‹ ›, graphs on W/M/3M) */}
-      {(
-        [
+      {/* 2. Single-row 3 separate cards: Distance | Active Burn | Total Burn */}
+      {(() => {
+        const metrics = [
           {
-            key: "dist",
+            key: "dist" as const,
             title: "Distance",
             series: distSeries,
             offset: distOffset,
@@ -275,7 +275,7 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
             fmt: (v: number) => v.toFixed(1)
           },
           {
-            key: "active",
+            key: "active" as const,
             title: "Active Burn",
             series: activeSeries,
             offset: activeOffset,
@@ -288,7 +288,7 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
             fmt: (v: number) => Math.round(v).toLocaleString()
           },
           {
-            key: "total",
+            key: "total" as const,
             title: "Total Burn",
             series: totalSeries,
             offset: totalOffset,
@@ -300,48 +300,76 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
             accentPale: "rgba(129,140,248,0.42)",
             fmt: (v: number) => Math.round(v).toLocaleString()
           }
-        ] as const
-      ).map((m) => (
-        <section key={m.key} className="fh-card rounded-3xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[13px] font-bold uppercase tracking-wider" style={{ color: m.accent }}>{m.title}</div>
-              <div className="text-[16px] font-semibold text-[var(--muted)] truncate">{m.series.rangeLabel}</div>
+        ];
+        const sel = metrics.find((x) => x.key === selectedMetric) || metrics[0];
+        return (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-2.5">
+              {metrics.map((m) => {
+                const active = m.key === selectedMetric;
+                const val = range === "D" ? m.series.selectedVal : m.series.avgVal;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => setSelectedMetric(m.key)}
+                    className="fh-card rounded-3xl p-3.5 text-left cursor-pointer space-y-1.5"
+                    style={{
+                      borderColor: active ? m.accent : "var(--border)",
+                      boxShadow: active ? `0 0 0 1px ${m.accent}` : undefined
+                    }}
+                  >
+                    <div className="text-[11.5px] font-bold uppercase tracking-wide truncate" style={{ color: m.accent }}>
+                      {m.title}
+                    </div>
+                    <div className="text-[22px] font-extrabold tabular leading-none tracking-tight">
+                      {m.fmt(val)}
+                    </div>
+                    <div className="text-[11.5px] font-medium text-[var(--muted)] truncate">
+                      {range === "D" ? m.unit : `${m.unit} avg`}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-            <PeriodNav
-              size="sm"
-              offset={m.offset}
-              onPrev={() => m.setOffset((o) => o + 1)}
-              onNext={() => m.setOffset((o) => Math.max(0, o - 1))}
-              onReset={() => m.setOffset(0)}
-            />
-          </div>
 
-          <div className="flex items-baseline gap-2 flex-wrap">
-            <span className="text-[32px] font-extrabold tabular leading-none tracking-tight">
-              {m.fmt(range === "D" ? m.series.selectedVal : m.series.avgVal)}
-            </span>
-            <span className="text-[15px] font-semibold text-[var(--muted)]">
-              {range === "D" ? m.unit : `${m.unit} / day (avg)`}
-            </span>
+            <section className="fh-card rounded-3xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-bold uppercase tracking-wider" style={{ color: sel.accent }}>{sel.title}</div>
+                  <div className="text-[17px] font-bold truncate">{sel.series.rangeLabel}</div>
+                </div>
+                <PeriodNav
+                  size="sm"
+                  offset={sel.offset}
+                  onPrev={() => sel.setOffset((o) => o + 1)}
+                  onNext={() => sel.setOffset((o) => Math.max(0, o - 1))}
+                  onReset={() => sel.setOffset(0)}
+                />
+              </div>
+              {range !== "D" ? (
+                <MetricBarChart
+                  bars={sel.series.bars}
+                  goal={sel.goal}
+                  yMax={sel.series.yMax}
+                  accent={sel.accent}
+                  accentPale={sel.accentPale}
+                  formatY={sel.fmt}
+                  goalLabel={sel.goalText}
+                  heightClass="h-36"
+                  compact
+                  onSelectBar={(b) => onToast(b.label)}
+                />
+              ) : (
+                <div className="flex items-baseline gap-2">
+                  <span className="text-[32px] font-extrabold tabular leading-none">{sel.fmt(sel.series.selectedVal)}</span>
+                  <span className="text-[15px] font-semibold text-[var(--muted)]">{sel.unit} · goal {sel.goalText}</span>
+                </div>
+              )}
+            </section>
           </div>
-
-          {range !== "D" && (
-            <MetricBarChart
-              bars={m.series.bars}
-              goal={m.goal}
-              yMax={m.series.yMax}
-              accent={m.accent}
-              accentPale={m.accentPale}
-              formatY={m.fmt}
-              goalLabel={m.goalText}
-              heightClass="h-32"
-              compact
-              onSelectBar={(b) => onToast(b.label)}
-            />
-          )}
-        </section>
-      ))}
+        );
+      })()}
 
       {/* 3. Readiness Card — moved BELOW Steps & Distance/Active/Total Burn */}
       <section
