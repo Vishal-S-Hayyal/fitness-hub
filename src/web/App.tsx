@@ -8,6 +8,7 @@ import DietPage from "./pages/Diet";
 import VitalsPage from "./pages/Vitals";
 import CoachPage from "./pages/Coach";
 import PlanPage from "./pages/Plan";
+import HeartRateZoneGraph from "./components/HeartRateZoneGraph";
 
 export type Route = "/" | "/activity" | "/diet" | "/sleep" | "/vitals" | "/coach" | "/plan";
 
@@ -60,6 +61,7 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [routeTick, setRouteTick] = useState(0);
 
   // V Profile popover state (shrinks & minimizes into V badge)
   const [vOpen, setVOpen] = useState(false);
@@ -158,15 +160,29 @@ export default function App() {
     return () => window.removeEventListener("scroll", onScroll);
   }, [vOpen]);
 
-  const navigate = (next: Route) => {
+  const navigate = (next: Route, sectionId?: string) => {
     if (vOpen) setVOpen(false);
-    if (next === route) {
+    const url = sectionId ? `${next}#${sectionId}` : next;
+    if (next === route && !sectionId) {
+      setRouteTick((t) => t + 1);
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
-    window.history.pushState({}, "", next);
+    window.history.pushState({}, "", url);
     setRoute(next);
-    window.scrollTo({ top: 0, behavior: "instant" });
+    setRouteTick((t) => t + 1);
+    if (sectionId) {
+      window.setTimeout(() => {
+        const el = document.getElementById(sectionId);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          el.classList.add("ring-2", "ring-[var(--teal)]");
+          window.setTimeout(() => el.classList.remove("ring-2", "ring-[var(--teal)]"), 1200);
+        }
+      }, 120);
+    } else {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
   };
 
   const openVProfile = (sub: "hrv" | "rhr" | "spo2" | "temp" | "resp" = "hrv") => {
@@ -440,66 +456,10 @@ export default function App() {
             )}
             <div className="text-[10px] text-[var(--muted)]">{activeVital.note} · Resp excluded from readiness</div>
           </div>
-          {/* Intraday Heart Rate Graph with Vertical HR Zone Bands */}
+          {/* Intraday Heart Rate Graph (Google Health dotted-zone style) */}
           <div className="fh-soft rounded-2xl p-3 space-y-2">
-            <div className="flex items-center justify-between text-[12px]">
-              <strong className="text-[var(--text)]">Heart Rate Today</strong>
-              {hrData && hrData.samples.length > 0 ? (
-                <span className="tabular text-[var(--muted)]">
-                  <strong style={{ color: "var(--rose)" }}>{hrData.min}–{hrData.max}</strong> bpm · avg {hrData.avg}
-                </span>
-              ) : (
-                <span className="text-[var(--muted)]">5-min stream</span>
-              )}
-            </div>
-            {hrData && hrData.samples.length > 1 ? (() => {
-              const pts = hrData.samples;
-              const minY = Math.max(40, Math.min(hrData.min, 55));
-              const maxY = Math.min(200, Math.max(hrData.max, 165));
-              const spanY = Math.max(20, maxY - minY);
-              const W = 280;
-              const H = 84;
-              const xAt = (i: number) => (i / Math.max(1, pts.length - 1)) * W;
-              const yAt = (bpm: number) => H - ((bpm - minY) / spanY) * (H - 8) - 4;
-              const dPath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yAt(p.bpm).toFixed(1)}`).join(" ");
-              const zoneBands = [
-                { label: "Peak", lo: 158, hi: maxY, color: "rgba(244,63,94,0.16)" },
-                { label: "Cardio", lo: 134, hi: 158, color: "rgba(251,146,60,0.16)" },
-                { label: "Fat Burn", lo: 108, hi: 134, color: "rgba(250,204,21,0.14)" },
-                { label: "Below", lo: minY, hi: 108, color: "rgba(56,189,248,0.10)" }
-              ];
-              return (
-                <div className="space-y-1.5">
-                  <div className="flex items-stretch gap-1.5">
-                    <div className="w-8 flex flex-col justify-between text-[9.5px] font-semibold text-[var(--muted)] tabular text-right py-0.5 leading-none shrink-0">
-                      <span>{maxY}</span>
-                      <span>134</span>
-                      <span>108</span>
-                      <span>{minY}</span>
-                    </div>
-                    <svg viewBox={`0 0 ${W} ${H}`} className="flex-1 h-[84px] rounded-xl overflow-hidden">
-                      {zoneBands.map((z) => {
-                        const top = Math.max(0, yAt(Math.min(maxY, z.hi)));
-                        const bot = Math.min(H, yAt(Math.max(minY, z.lo)));
-                        if (bot <= top) return null;
-                        return <rect key={z.label} x="0" y={top} width={W} height={bot - top} fill={z.color} />;
-                      })}
-                      <path d={dPath} fill="none" stroke="var(--rose)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1 text-center text-[10px] font-semibold tabular">
-                    <span style={{ color: "var(--sky)" }}>Below {hrData.zones.below * 5}m</span>
-                    <span style={{ color: "var(--amber)" }}>Fat {hrData.zones.fatBurn * 5}m</span>
-                    <span style={{ color: "var(--orange)" }}>Cardio {hrData.zones.cardio * 5}m</span>
-                    <span style={{ color: "var(--rose)" }}>Peak {hrData.zones.peak * 5}m</span>
-                  </div>
-                </div>
-              );
-            })() : (
-              <div className="text-[11.5px] text-[var(--muted)] py-2 text-center">
-                No intraday HR samples stored yet — next 30m sync will populate it.
-              </div>
-            )}
+            <div className="text-[12px] font-bold text-[var(--text)]">Heart Rate Today</div>
+            <HeartRateZoneGraph samples={hrData?.samples || []} avgBpm={hrData?.avg || undefined} compact />
           </div>
 
           <div className="fh-soft rounded-2xl p-3 flex items-center justify-between text-xs">
@@ -518,8 +478,8 @@ export default function App() {
         </div>
       </div>
 
-      {/* Main Routed Content */}
-      <main key={route} className="ios-page flex-1 px-4 pt-2 pb-28 space-y-3.5">
+      {/* Main Routed Content — fresh remount on every route switch */}
+      <main key={`${route}-${routeTick}`} className="ios-page flex-1 px-4 pt-2 pb-28 space-y-3.5">
         {route === "/" && (
           <TodayPage
             refreshTick={refreshTick}

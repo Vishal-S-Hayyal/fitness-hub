@@ -1,17 +1,17 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Activity as ActivityIcon, Bike, Dumbbell, Flame, Footprints, RotateCcw, Trees, Waves } from "lucide-react";
+import { Activity as ActivityIcon, ArrowLeft, Bike, Dumbbell, Flame, Footprints, RotateCcw, Trees, Waves, X } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import MetricBarChart, {
   buildCalendarSeries,
   fmtShortDate,
-  stepDaysForRange,
   type ChartRange
 } from "../components/MetricBarChart";
+import HeartRateZoneGraph, { type HrSample } from "../components/HeartRateZoneGraph";
 import type { Route } from "../App";
 
 interface Props {
   refreshTick: number;
-  onNavigate: (r: Route) => void;
+  onNavigate: (r: Route, sectionId?: string) => void;
   onOpenVProfile: (sub?: "hrv" | "rhr" | "spo2" | "temp" | "resp") => void;
   onToast: (msg: string) => void;
 }
@@ -110,6 +110,8 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
   const [detected, setDetected] = useState<DetectedRow[]>([]);
   const [readyOpen, setReadyOpen] = useState(false);
   const [selectedMetric, setSelectedMetric] = useState<"dist" | "active" | "total">("dist");
+  const [selectedWorkout, setSelectedWorkout] = useState<WorkoutRow | null>(null);
+  const [workoutHr, setWorkoutHr] = useState<HrSample[]>([]);
 
   // Independent period offsets per metric so each card browses freely
   const [stepsOffset, setStepsOffset] = useState(0);
@@ -210,7 +212,7 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
       </div>
 
       {/* 1. STEPS CARD — Shifted to the VERY TOP */}
-      <section className="fh-card rounded-3xl p-4 space-y-4">
+      <section id="steps" className="fh-card rounded-3xl p-4 space-y-4 transition-shadow">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="text-[12.5px] font-bold uppercase tracking-wider" style={{ color: "var(--teal)" }}>Steps</div>
@@ -373,11 +375,12 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
 
       {/* 3. Readiness Card — moved BELOW Steps & Distance/Active/Total Burn */}
       <section
+        id="readiness"
         onClick={() => setReadyOpen((v) => !v)}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setReadyOpen((v) => !v); }}
-        className="fh-card rounded-3xl p-4 space-y-3 cursor-pointer"
+        className="fh-card rounded-3xl p-4 space-y-3 cursor-pointer transition-shadow"
         style={{ background: "linear-gradient(135deg,rgba(99,102,241,0.08),rgba(16,185,129,0.07))", borderColor: "rgba(99,102,241,0.22)" }}
       >
         <div className="flex items-center gap-3.5">
@@ -423,7 +426,7 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
       </section>
 
       {/* 4. Zone Minutes — universal BLUE, independent ‹ ›, graph on W/M/3M */}
-      <section className="fh-card rounded-3xl p-4 space-y-3">
+      <section id="zone" className="fh-card rounded-3xl p-4 space-y-3 transition-shadow">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="text-[13px] font-bold uppercase tracking-wider" style={{ color: "var(--sky)" }}>Zone Minutes</div>
@@ -507,7 +510,18 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
             <>
               <div className="divide-y" style={{ borderColor: "var(--border)" }}>
                 {visibleWorkouts.map((w) => (
-                  <div key={w.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-3.5">
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedWorkout(w);
+                      setWorkoutHr([]);
+                      apiFetch<{ samples: HrSample[] }>(`/api/heart-rate?date=${w.date}`)
+                        .then((r) => setWorkoutHr(r.samples || []))
+                        .catch(() => {});
+                    }}
+                    className="w-full py-3 first:pt-0 last:pb-0 flex items-center gap-3.5 text-left cursor-pointer bg-transparent border-0"
+                  >
                     <div
                       className="w-11 h-11 rounded-full flex items-center justify-center shrink-0"
                       style={{ background: "var(--teal-soft)", color: "var(--teal)" }}
@@ -522,8 +536,9 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
                     </div>
                     <div className="text-right shrink-0 tabular">
                       <div className="text-[16px] font-extrabold" style={{ color: "var(--coral)" }}>{w.active_kcal} kcal</div>
+                      <div className="text-[11px] text-[var(--muted)]">Details ›</div>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
               {workouts.length > 3 && (
@@ -550,6 +565,78 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
           </div>
         )}
       </section>
+
+      {/* Google Health–style Clickable Workout Detail Sheet */}
+      {selectedWorkout && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col overflow-y-auto"
+          style={{ background: "var(--bg)" }}
+          role="dialog"
+          aria-label={selectedWorkout.name}
+        >
+          <div className="max-w-md w-full mx-auto px-4 pt-4 pb-10 space-y-5">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setSelectedWorkout(null)}
+                className="w-10 h-10 rounded-full fh-card inline-flex items-center justify-center cursor-pointer"
+                aria-label="Back"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedWorkout(null)}
+                className="w-10 h-10 rounded-full fh-card inline-flex items-center justify-center cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center gap-3">
+                <div
+                  className="w-12 h-12 rounded-full flex items-center justify-center shrink-0"
+                  style={{ background: "var(--teal-soft)", color: "var(--teal)" }}
+                >
+                  <WorkoutIcon name={selectedWorkout.name} />
+                </div>
+                <div>
+                  <h2 className="text-[28px] font-bold tracking-tight leading-tight">{selectedWorkout.name}</h2>
+                  <div className="text-[14px] text-[var(--muted)]">{fmtShortDate(selectedWorkout.date)} · Synced from Google Health</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="fh-card rounded-3xl p-4 divide-y" style={{ borderColor: "var(--border)" }}>
+              <div className="py-3 first:pt-0 flex items-center justify-between">
+                <span className="text-[15px] text-[var(--muted)]">Duration</span>
+                <strong className="text-[22px] tabular">{selectedWorkout.duration_min}m</strong>
+              </div>
+              <div className="py-3 flex items-center justify-between">
+                <span className="text-[15px] text-[var(--muted)]">Energy burned</span>
+                <strong className="text-[22px] tabular" style={{ color: "var(--coral)" }}>{selectedWorkout.active_kcal} kcal</strong>
+              </div>
+              <div className="py-3 flex items-center justify-between">
+                <span className="text-[15px] text-[var(--muted)]">Heart rate (avg)</span>
+                <strong className="text-[22px] tabular">{selectedWorkout.avg_hr ? `${selectedWorkout.avg_hr} BPM` : "—"}</strong>
+              </div>
+              <div className="py-3 last:pb-0 flex items-center justify-between">
+                <span className="text-[15px] text-[var(--muted)]">Heart rate (max)</span>
+                <strong className="text-[22px] tabular">
+                  {workoutHr.length > 0 ? `${Math.max(...workoutHr.map((h) => h.bpm))} BPM` : "—"}
+                </strong>
+              </div>
+            </div>
+
+            <div className="fh-card rounded-3xl p-4 space-y-3">
+              <div className="text-[20px] font-bold">Heart-rate zones</div>
+              <HeartRateZoneGraph samples={workoutHr} avgBpm={selectedWorkout.avg_hr || undefined} />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

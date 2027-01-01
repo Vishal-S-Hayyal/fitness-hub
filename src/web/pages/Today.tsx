@@ -7,7 +7,7 @@ interface Props {
   refreshTick: number;
   onSync: (trigger?: "manual" | "open") => void;
   syncing: boolean;
-  onNavigate: (r: Route) => void;
+  onNavigate: (r: Route, sectionId?: string) => void;
   onOpenVProfile: (sub?: "hrv" | "rhr" | "spo2" | "temp" | "resp") => void;
   onToast: (msg: string) => void;
   onLogged: () => void;
@@ -412,7 +412,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
             c1 = "#34d399"; c2 = "#047857"; glow = "rgba(5,150,105,0.38)"; txtCol = "var(--green)";
           }
           return (
-            <button key={o.id} onClick={() => onNavigate(o.route)} className="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+            <button key={o.id} onClick={() => onNavigate(o.route, o.id === "steps" ? "steps" : o.id === "zone" ? "zone" : "calories")} className="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
               <div className={`orb-shell ${halo ? "over-halo" : ""}`} style={{ boxShadow: `0 10px 22px ${glow}, var(--well-shadow)` }}>
                 <div className="icon-layer"><OrbIcon id={o.id} fill="var(--empty-icon)" /></div>
                 <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: `${fillPct}%`, overflow: "hidden", background: `linear-gradient(180deg,${c1} 0%,${c2} 100%)`, transition: "height .45s ease-out" }}>
@@ -463,7 +463,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
 
       {/* 2B. Variant B Card — Minimized Circle Previews (Expanded views live in Activity & Diet) */}
       <div className="fh-card rounded-3xl p-3 grid grid-cols-2 gap-2.5">
-        <button onClick={() => onNavigate("/activity")} className="fh-soft rounded-2xl p-3 flex items-center gap-2.5 text-left cursor-pointer border-0">
+        <button onClick={() => onNavigate("/activity", "readiness")} className="fh-soft rounded-2xl p-3 flex items-center gap-2.5 text-left cursor-pointer border-0">
           <div className="relative flex items-center justify-center shrink-0">
             <MiniRing val={readyScore} c1="#818cf8" c2="#34d399" gid="hb-ready" />
             <span className="absolute text-[13px] font-black tabular" style={{ color: "var(--indigo)" }}>{readyScore}</span>
@@ -473,7 +473,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
             <div className="text-[11px] text-[var(--muted)] truncate">{data?.vitals?.hrv_ms ? `HRV ${data.vitals.hrv_ms} ms` : "Open view"}</div>
           </div>
         </button>
-        <button onClick={() => onNavigate("/diet")} className="fh-soft rounded-2xl p-3 flex items-center gap-2.5 text-left cursor-pointer border-0">
+        <button onClick={() => onNavigate("/diet", "metabolic")} className="fh-soft rounded-2xl p-3 flex items-center gap-2.5 text-left cursor-pointer border-0">
           <div className="relative flex items-center justify-center shrink-0">
             <MiniRing val={metScore} c1="#2dd4bf" c2="#22d3ee" gid="hb-met" />
             <span className="absolute text-[13px] font-black tabular" style={{ color: "var(--teal)" }}>{metScore}</span>
@@ -487,7 +487,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
 
       {/* 3. Side-by-Side Cut/Balance Meter & Sip Tracker */}
       <div className="grid grid-cols-2 gap-3">
-        <button onClick={() => onNavigate("/diet")} className="fh-card rounded-3xl p-3.5 flex flex-col justify-between gap-2 min-h-[212px] text-left cursor-pointer">
+        <button onClick={() => onNavigate("/diet", "calories")} className="fh-card rounded-3xl p-3.5 flex flex-col justify-between gap-2 min-h-[212px] text-left cursor-pointer">
           <div className="flex items-center justify-between text-[12px] w-full">
             <span className="font-bold">{hometown ? "Energy Balance" : "Cut Meter"}</span>
             <span className="text-[11px] font-semibold text-[var(--muted)]">{hometown ? "flex ›" : "tgt −700 ›"}</span>
@@ -528,10 +528,10 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
         </button>
 
         <div
-          onClick={() => onNavigate("/diet")}
+          onClick={() => onNavigate("/diet", "hydration")}
           role="button"
           tabIndex={0}
-          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onNavigate("/diet"); }}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onNavigate("/diet", "hydration"); }}
           className="fh-card rounded-3xl p-3.5 flex flex-col justify-between gap-2 min-h-[212px] cursor-pointer"
         >
           <div className="flex items-center justify-between text-[12px] w-full">

@@ -131,7 +131,7 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
       </div>
 
       {/* Calorie Cap Card with inline ‹ › (30-day browse) */}
-      <section className="fh-card rounded-3xl p-4 space-y-3">
+      <section id="calories" className="fh-card rounded-3xl p-4 space-y-3 transition-shadow">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="text-[13px] text-[var(--muted)] font-medium flex items-center gap-2 mb-1">
@@ -172,7 +172,7 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
       </section>
 
       {/* Hydration (13 glasses = 3.25 L) */}
-      <section className="fh-card rounded-3xl p-4 space-y-2.5">
+      <section id="hydration" className="fh-card rounded-3xl p-4 space-y-2.5 transition-shadow">
         <div className="flex items-center justify-between">
           <div>
             <div className="text-xs font-bold" style={{ color: "var(--sky)" }}>Hydration · Plain Water</div>
@@ -198,7 +198,7 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
       </section>
 
       {/* Expanded Metabolic Load / Insulin-Sensitivity Index */}
-      <section className="fh-card rounded-3xl p-4 space-y-2.5" style={{ background: "linear-gradient(135deg,rgba(13,148,136,0.08),rgba(99,102,241,0.07))", borderColor: "rgba(13,148,136,0.28)" }}>
+      <section id="metabolic" className="fh-card rounded-3xl p-4 space-y-2.5 transition-shadow" style={{ background: "linear-gradient(135deg,rgba(13,148,136,0.08),rgba(99,102,241,0.07))", borderColor: "rgba(13,148,136,0.28)" }}>
         <button onClick={() => setMetOpen((v) => !v)} className="w-full flex items-center justify-between text-left cursor-pointer bg-transparent border-0 p-0">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--teal)" }}>Metabolic Load Index · Deterministic</div>
