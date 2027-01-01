@@ -184,7 +184,7 @@ app.get("/api/today", async (c) => {
 });
 
 app.get("/api/sleep", async (c) => {
-  const days = Math.min(90, Math.max(7, Number(c.req.query("days") || 30)));
+  const days = Math.min(365, Math.max(7, Number(c.req.query("days") || 30)));
   const start = shiftDateYmd(getISTParts().dateStr, -days + 1);
   const rows = await c.env.DB.prepare(
     "SELECT * FROM sleep_sessions WHERE date >= ? ORDER BY date DESC, (deep_min + rem_min + light_min) DESC, duration_min DESC"
@@ -193,7 +193,7 @@ app.get("/api/sleep", async (c) => {
 });
 
 app.get("/api/activity", async (c) => {
-  const days = Math.min(90, Math.max(7, Number(c.req.query("days") || 30)));
+  const days = Math.min(365, Math.max(7, Number(c.req.query("days") || 30)));
   const start = shiftDateYmd(getISTParts().dateStr, -days + 1);
   const [daily, workouts, detected] = await Promise.all([
     c.env.DB.prepare("SELECT * FROM daily_activity WHERE date >= ? ORDER BY date ASC").bind(start).all(),
@@ -209,7 +209,7 @@ app.get("/api/activity", async (c) => {
 });
 
 app.get("/api/vitals", async (c) => {
-  const days = Math.min(90, Math.max(7, Number(c.req.query("days") || 30)));
+  const days = Math.min(365, Math.max(7, Number(c.req.query("days") || 30)));
   const start = shiftDateYmd(getISTParts().dateStr, -days + 1);
   const [vitals, scores, body] = await Promise.all([
     c.env.DB.prepare("SELECT * FROM vitals_daily WHERE date >= ? ORDER BY date ASC").bind(start).all(),
@@ -222,6 +222,18 @@ app.get("/api/vitals", async (c) => {
     scores: scores.results || [],
     body: body.results || []
   });
+});
+
+app.get("/api/diet/history", async (c) => {
+  const days = Math.min(365, Math.max(7, Number(c.req.query("days") || 90)));
+  const start = shiftDateYmd(getISTParts().dateStr, -days + 1);
+  const [scores, goals] = await Promise.all([
+    c.env.DB.prepare(
+      "SELECT date, calories_in, protein_g, carbs_g, fat_g, fiber_g, water_ml, net_deficit_kcal FROM daily_custom_scores WHERE date >= ? ORDER BY date ASC"
+    ).bind(start).all(),
+    getGoals(c.env)
+  ]);
+  return c.json({ days, daily: scores.results || [], goals });
 });
 
 // --- Sync Control ---

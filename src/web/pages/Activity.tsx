@@ -8,11 +8,13 @@ import MetricBarChart, {
 } from "../components/MetricBarChart";
 import HeartRateZoneGraph, { type HrSample } from "../components/HeartRateZoneGraph";
 import type { Route } from "../App";
+import type { MetricKey } from "../components/MetricDetailView";
 
 interface Props {
   refreshTick: number;
   onNavigate: (r: Route, sectionId?: string) => void;
   onOpenVProfile: (sub?: "hrv" | "rhr" | "spo2" | "temp" | "resp") => void;
+  onOpenMetric?: (key: MetricKey) => void;
   onToast: (msg: string) => void;
 }
 
@@ -100,7 +102,7 @@ function PeriodNav({
   );
 }
 
-export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: Props) {
+export default function ActivityPage({ refreshTick, onOpenVProfile, onOpenMetric, onToast }: Props) {
   const [range, setRange] = useState<ChartRange>("D");
   const [mode, setMode] = useState<"official" | "shadow">("official");
   const [showAllWorkouts, setShowAllWorkouts] = useState(false);
@@ -345,7 +347,12 @@ export default function ActivityPage({ refreshTick, onOpenVProfile, onToast }: P
                   <button
                     key={m.key}
                     type="button"
-                    onClick={() => setSelectedMetric(m.key)}
+                    onClick={() => {
+                      setSelectedMetric(m.key);
+                      if (onOpenMetric) {
+                        onOpenMetric(m.key === "active" ? "active_burn" : m.key === "total" ? "total_burn" : "distance");
+                      }
+                    }}
                     className="fh-card rounded-3xl p-3.5 text-left cursor-pointer space-y-1.5"
                     style={{
                       borderColor: active ? m.accent : "var(--border)",

@@ -9,9 +9,12 @@ import MetricBarChart, {
   type ChartRange
 } from "../components/MetricBarChart";
 
+import type { MetricKey } from "../components/MetricDetailView";
+
 interface Props {
   refreshTick: number;
   onOpenVProfile: (sub?: "hrv" | "rhr" | "spo2" | "temp" | "resp") => void;
+  onOpenMetric?: (key: MetricKey) => void;
 }
 
 interface SleepRow {
@@ -37,7 +40,7 @@ interface VitalRow {
 
 const SLEEP_GOAL_MIN = 420; // 7h
 
-export default function SleepPage({ refreshTick, onOpenVProfile }: Props) {
+export default function SleepPage({ refreshTick, onOpenVProfile, onOpenMetric }: Props) {
   const [range, setRange] = useState<ChartRange>("D");
   const [offset, setOffset] = useState(0);
   const [stageTab, setStageTab] = useState<"timeline" | "benchmark" | "avg30">("benchmark");
@@ -131,6 +134,14 @@ export default function SleepPage({ refreshTick, onOpenVProfile }: Props) {
                 ? cur ? `${fmtShortDate(cur.date)} ${parseYmd(cur.date).getUTCFullYear()}` : "Last night"
                 : series.rangeLabel}
             </div>
+            <button
+              type="button"
+              onClick={() => onOpenMetric?.("sleep")}
+              className="px-2.5 py-1 rounded-full fh-soft text-[11.5px] font-bold border-0 cursor-pointer shrink-0"
+              style={{ color: "#818cf8" }}
+            >
+              Full view ›
+            </button>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button

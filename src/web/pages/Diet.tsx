@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import type { MetricKey } from "../components/MetricDetailView";
 
 interface Props {
   refreshTick: number;
   onOpenVProfile: (sub?: "hrv" | "rhr" | "spo2" | "temp" | "resp") => void;
+  onOpenMetric?: (key: MetricKey) => void;
   onToast: (msg: string) => void;
   onLogged: () => void;
 }
@@ -66,7 +68,7 @@ function BarRow({ label, cur, goal, color, note }: { label: string; cur: number;
   );
 }
 
-export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
+export default function DietPage({ refreshTick, onOpenMetric, onToast, onLogged }: Props) {
   const [dayOffset, setDayOffset] = useState(0);
   const [data, setData] = useState<TodayDietPayload | null>(null);
   const [metOpen, setMetOpen] = useState(false);
@@ -162,9 +164,14 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
                 <button onClick={() => setDayOffset(0)} disabled={dayOffset === 0} className="w-8 h-8 rounded-full fh-soft inline-flex items-center justify-center cursor-pointer border-0 text-[13px] leading-none disabled:opacity-30" aria-label="Back to today">↺</button>
               </span>
             </div>
-            <div className="text-[28px] font-extrabold tabular leading-tight">
-              {kcalIn.toLocaleString()} <span className="text-[14px] font-medium text-[var(--muted)]">/ {kcalCap.toLocaleString()} kcal</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => onOpenMetric?.("calories_in")}
+              className="text-[28px] font-extrabold tabular leading-tight bg-transparent border-0 p-0 cursor-pointer text-left"
+              style={{ color: "var(--text)" }}
+            >
+              {kcalIn.toLocaleString()} <span className="text-[14px] font-medium text-[var(--muted)]">/ {kcalCap.toLocaleString()} kcal ›</span>
+            </button>
           </div>
           <span className="px-3 py-1 rounded-full text-[12px] font-bold tabular shrink-0" style={{ background: kcalIn > kcalCap ? "rgba(225,29,72,0.14)" : "var(--teal-soft)", color: kcalIn > kcalCap ? "var(--rose)" : "var(--teal)" }}>
             {kcalIn > kcalCap ? `+${kcalIn - kcalCap} over` : `${kcalCap - kcalIn} left`}
@@ -192,7 +199,9 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
 
         {/* Horizontal Macro Bars (NO macro circles) */}
         <div className="pt-2 border-t space-y-2.5" style={{ borderColor: "var(--border)" }}>
-          <BarRow label="Protein" cur={prot} goal={data?.goals?.daily_protein_g ?? 120} color="var(--teal)" note="Locked cap" />
+          <button type="button" onClick={() => onOpenMetric?.("protein")} className="w-full text-left bg-transparent border-0 p-0 cursor-pointer">
+            <BarRow label="Protein" cur={prot} goal={data?.goals?.daily_protein_g ?? 120} color="var(--teal)" note="Locked cap" />
+          </button>
           <BarRow label="Dietary Fiber" cur={fiber} goal={data?.goals?.daily_fiber_goal_g ?? 30} color="var(--green)" note={`${data?.goals?.daily_fiber_min_g ?? 25}–${data?.goals?.daily_fiber_goal_g ?? 30}g`} />
           <BarRow label="Carbs" cur={carbs} goal={185} color="var(--cyan)" note={`Net ${Math.max(0, Math.round(carbs - fiber))}g`} />
           <BarRow label="Fat" cur={fat} goal={65} color="var(--amber)" />
@@ -201,16 +210,16 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
 
       {/* Hydration (dynamic glasses from goals) */}
       <section id="hydration" className="fh-card rounded-3xl p-4 space-y-2.5 transition-shadow">
-        <div className="flex items-center justify-between">
+        <button type="button" onClick={() => onOpenMetric?.("water")} className="w-full flex items-center justify-between text-left bg-transparent border-0 p-0 cursor-pointer">
           <div>
-            <div className="text-[13px] font-bold" style={{ color: "var(--sky)" }}>Hydration · Plain Water</div>
+            <div className="text-[13px] font-bold" style={{ color: "var(--sky)" }}>Hydration · Plain Water ›</div>
             <div className="text-[12px] text-[var(--muted)]">Zero-sugar sodas excluded · {totalGlasses} glasses</div>
           </div>
           <div className="text-right tabular">
             <div className="text-lg font-extrabold">{(waterMl / 1000).toFixed(2)}<span className="text-[13px] font-semibold text-[var(--muted)]"> / {(waterGoal / 1000).toFixed(2)} L</span></div>
             <div className="text-[12px] font-bold" style={{ color: "var(--sky)" }}>{filledGlasses}/{totalGlasses} · {Math.min(100, Math.round((waterMl / Math.max(1, waterGoal)) * 100))}%</div>
           </div>
-        </div>
+        </button>
         <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${totalGlasses},1fr)` }}>
           {Array.from({ length: totalGlasses }, (_, i) => (
             <div key={i} className="h-6 rounded-md" style={{ background: i < filledGlasses ? "linear-gradient(180deg,#38bdf8,#0284c7)" : "var(--surface-2)" }} />

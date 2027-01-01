@@ -9,6 +9,7 @@ import VitalsPage from "./pages/Vitals";
 import CoachPage from "./pages/Coach";
 import PlanPage from "./pages/Plan";
 import HeartRateZoneGraph from "./components/HeartRateZoneGraph";
+import MetricDetailView, { type MetricKey } from "./components/MetricDetailView";
 
 export type Route = "/" | "/activity" | "/diet" | "/sleep" | "/vitals" | "/coach" | "/plan";
 
@@ -65,6 +66,7 @@ export default function App() {
 
   // V Profile popover state (shrinks & minimizes into V badge)
   const [vOpen, setVOpen] = useState(false);
+  const [detailMetric, setDetailMetric] = useState<MetricKey | null>(null);
   const [vSel, setVSel] = useState<"hrv" | "rhr" | "spo2" | "temp" | "resp">("hrv");
   const [vitalsList, setVitalsList] = useState<VitalRow[]>([]);
   const [latestWeight, setLatestWeight] = useState<number | null>(null);
@@ -236,6 +238,39 @@ export default function App() {
   const toggleVProfile = () => {
     if (vOpen) closeVProfile();
     else openVProfile("hrv");
+  };
+
+  useEffect(() => {
+    if (!detailMetric) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeMetricDetail();
+    };
+    const onPop = () => {
+      setDetailMetric(null);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("popstate", onPop);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("popstate", onPop);
+    };
+  }, [detailMetric]);
+
+  const openMetricDetail = (key: MetricKey) => {
+    if (vOpen) setVOpen(false);
+    window.history.pushState({ ...(window.history.state || {}), fhMetric: key }, "");
+    setDetailMetric(key);
+  };
+
+  const closeMetricDetail = () => {
+    if (!detailMetric) return;
+    setDetailMetric(null);
+    if (window.history.state?.fhMetric) {
+      window.history.back();
+    }
   };
 
   const triggerSync = async (triggerType: "manual" | "open" = "manual") => {
@@ -660,6 +695,7 @@ export default function App() {
             syncing={syncing}
             onNavigate={navigate}
             onOpenVProfile={openVProfile}
+            onOpenMetric={openMetricDetail}
             onToast={showToast}
             onLogged={() => setRefreshTick((t) => t + 1)}
             hometown={hometown}
@@ -670,6 +706,7 @@ export default function App() {
             refreshTick={refreshTick}
             onNavigate={navigate}
             onOpenVProfile={openVProfile}
+            onOpenMetric={openMetricDetail}
             onToast={showToast}
           />
         )}
@@ -677,6 +714,7 @@ export default function App() {
           <DietPage
             refreshTick={refreshTick}
             onOpenVProfile={openVProfile}
+            onOpenMetric={openMetricDetail}
             onToast={showToast}
             onLogged={() => setRefreshTick((t) => t + 1)}
           />
@@ -685,6 +723,7 @@ export default function App() {
           <SleepPage
             refreshTick={refreshTick}
             onOpenVProfile={openVProfile}
+            onOpenMetric={openMetricDetail}
           />
         )}
         {route === "/vitals" && <VitalsPage refreshTick={refreshTick} />}
@@ -697,6 +736,18 @@ export default function App() {
         )}
         {route === "/plan" && <PlanPage refreshTick={refreshTick} onSaved={() => setRefreshTick((t) => t + 1)} />}
       </main>
+
+      {/* Google Health-style Full-Screen Metric Drill-Down Detail View */}
+      {detailMetric && (
+        <MetricDetailView
+          metric={detailMetric}
+          onClose={closeMetricDetail}
+          onAskCoach={() => {
+            setDetailMetric(null);
+            navigate("/coach");
+          }}
+        />
+      )}
 
       {/* Frosted Floating Pill Bottom Tab Bar with Fluid Scroll Auto-Hide (hidden while typing in Coach) */}
       <nav className={`fh-bottom-nav ${(navHidden && route !== "/coach") || (route === "/coach" && coachTyping) ? "nav-hide" : ""}`} aria-label="Main navigation">

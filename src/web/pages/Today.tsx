@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { apiFetch, fmtHoursMin } from "../lib/api";
 import SleepHypnogram from "../components/SleepHypnogram";
 import type { Route } from "../App";
+import type { MetricKey } from "../components/MetricDetailView";
 
 interface Props {
   refreshTick: number;
@@ -9,6 +10,7 @@ interface Props {
   syncing: boolean;
   onNavigate: (r: Route, sectionId?: string) => void;
   onOpenVProfile: (sub?: "hrv" | "rhr" | "spo2" | "temp" | "resp") => void;
+  onOpenMetric?: (key: MetricKey) => void;
   onToast: (msg: string) => void;
   onLogged: () => void;
   hometown?: boolean;
@@ -237,7 +239,7 @@ function MiniRing({ val, c1, c2, gid }: { val: number; c1: string; c2: string; g
   );
 }
 
-export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, hometown = false }: Props) {
+export default function TodayPage({ refreshTick, onNavigate, onOpenMetric, onToast, onLogged, hometown = false }: Props) {
   const [data, setData] = useState<TodayPayload | null>(null);
   const [sleepHistory, setSleepHistory] = useState<Array<{
     date: string;
@@ -579,7 +581,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
 
       {/* 3. Side-by-Side Cut/Balance Meter & Sip Tracker */}
       <div className="grid grid-cols-2 gap-3">
-        <button onClick={() => onNavigate("/diet", "calories")} className="fh-card rounded-3xl p-3.5 flex flex-col justify-between gap-2 min-h-[212px] text-left cursor-pointer">
+        <button onClick={() => onOpenMetric ? onOpenMetric("calories_in") : onNavigate("/diet", "calories")} className="fh-card rounded-3xl p-3.5 flex flex-col justify-between gap-2 min-h-[212px] text-left cursor-pointer">
           <div className="flex items-center justify-between text-[12px] w-full">
             <span className="font-bold">{hometown ? "Balance" : "Cut Meter"}</span>
             <span className="text-[12px] font-semibold text-[var(--muted)]">{hometown ? "open ›" : "tgt −700 ›"}</span>
@@ -620,10 +622,10 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
         </button>
 
         <div
-          onClick={() => onNavigate("/diet", "hydration")}
+          onClick={() => onOpenMetric ? onOpenMetric("water") : onNavigate("/diet", "hydration")}
           role="button"
           tabIndex={0}
-          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onNavigate("/diet", "hydration"); }}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onOpenMetric ? onOpenMetric("water") : onNavigate("/diet", "hydration"); }}
           className="fh-card rounded-3xl p-3.5 flex flex-col justify-between gap-2 min-h-[212px] cursor-pointer"
         >
           <div className="flex items-center justify-between text-[12px] w-full">
@@ -658,7 +660,7 @@ export default function TodayPage({ refreshTick, onNavigate, onToast, onLogged, 
 
       {/* 4. Compact Sleep Card — omni-clickable to /sleep, swipe left/right or ‹ › */}
       <div
-        onClick={() => onNavigate("/sleep")}
+        onClick={() => onOpenMetric ? onOpenMetric("sleep") : onNavigate("/sleep")}
         onTouchStart={(e) => { sleepSwipeStartRef.current = e.touches[0].clientX; }}
         onTouchEnd={(e) => {
           if (sleepSwipeStartRef.current == null) return;
