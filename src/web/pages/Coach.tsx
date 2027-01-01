@@ -139,10 +139,15 @@ interface DraftWorkout {
   notes?: string;
 }
 interface CoachDraft {
-  type: "logs" | "plan_update";
+  type: "logs" | "plan_update" | "delete_meals";
   meals?: DraftMeal[];
   hydration?: DraftHydration[];
   workouts?: DraftWorkout[];
+  deleteMeals?: Array<{
+    id: string;
+    mealName: string;
+    caloriesKcal?: number;
+  }>;
   planUpdate?: {
     dayOfWeek: string;
     splitFocus?: string;
@@ -322,14 +327,29 @@ function EditableDraftCard({
         </div>
       )}
 
+      {edited.type === "delete_meals" && (edited.deleteMeals || []).length > 0 && (
+        <div className="space-y-1.5">
+          {(edited.deleteMeals || []).map((dm) => (
+            <div key={dm.id} className="fh-soft rounded-xl p-2.5 flex items-center justify-between gap-2 text-[13px]">
+              <span className="font-semibold text-[var(--rose)] truncate">− {dm.mealName}</span>
+              {dm.caloriesKcal != null && (
+                <span className="text-[12px] font-bold text-[var(--muted)] tabular shrink-0">{dm.caloriesKcal} kcal</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {!confirmed && (
         <button
           disabled={saving}
           onClick={() => onConfirm(edited)}
-          className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full bg-[var(--teal)] text-[#04140e] text-[13.5px] font-bold cursor-pointer disabled:opacity-50 border-0"
+          className={`w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full text-[13.5px] font-bold cursor-pointer disabled:opacity-50 border-0 ${
+            edited.type === "delete_meals" ? "bg-[var(--rose)] text-white" : "bg-[var(--teal)] text-[#04140e]"
+          }`}
         >
           <Check className="w-4 h-4" />
-          {saving ? "Saving…" : "Confirm & Save"}
+          {saving ? (edited.type === "delete_meals" ? "Deleting…" : "Saving…") : edited.type === "delete_meals" ? "Confirm Delete" : "Confirm & Save"}
         </button>
       )}
     </div>

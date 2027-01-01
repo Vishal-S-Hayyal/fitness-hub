@@ -350,6 +350,23 @@ export async function safeReplaceMealLog(
   return { ...created, deletedOld };
 }
 
+export async function deleteMealLog(
+  accessToken: string,
+  resourceName: string
+): Promise<{ deleted: boolean; reason?: string }> {
+  if (!resourceName.startsWith("users/")) {
+    return { deleted: false, reason: "local_only" };
+  }
+  const delRes = await healthRequest(accessToken, "/dataTypes/nutrition-log/dataPoints:batchDelete", {
+    method: "POST",
+    body: JSON.stringify({ names: [resourceName] })
+  });
+  if ("error" in delRes) {
+    return { deleted: false, reason: `HTTP ${delRes.error.status}: ${delRes.error.message}` };
+  }
+  return { deleted: true };
+}
+
 export async function createWorkoutLog(
   accessToken: string,
   displayName: string,

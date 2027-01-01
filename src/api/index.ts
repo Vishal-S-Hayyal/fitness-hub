@@ -17,6 +17,7 @@ import {
   createBodyMetricsLog,
   createHydrationLog,
   createMealLog,
+  deleteMealLog,
   createWorkoutLog,
   safeReplaceMealLog
 } from "./health-client";
@@ -308,6 +309,50 @@ app.post("/api/log/meal", async (c) => {
   return c.json({ saved: true, id: created.id, date });
 });
 
+async function deleteMealById(
+  env: Env,
+  id: string
+): Promise<{ found: boolean; date?: string; mealName?: string; googleDeleted: boolean }> {
+  const row = await env.DB.prepare(
+    "SELECT id, date, meal_name FROM nutrition_logs WHERE id = ?"
+  ).bind(id).first<{ id: string; date: string; meal_name: string }>();
+  if (!row) return { found: false, googleDeleted: false };
+
+  let googleDeleted = false;
+  if (id.startsWith("users/")) {
+    const tokenRes = await getValidGoogleAccessToken(env);
+    if (!("error" in tokenRes)) {
+      const del = await deleteMealLog(tokenRes.token, id);
+      googleDeleted = del.deleted;
+    }
+  }
+
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS deleted_logs (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      deleted_at TEXT NOT NULL
+    )`
+  ).run();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT OR REPLACE INTO deleted_logs (id, kind, deleted_at) VALUES (?, 'nutrition', ?)"
+    ).bind(id, new Date().toISOString()),
+    env.DB.prepare("DELETE FROM nutrition_logs WHERE id = ?").bind(id)
+  ]);
+  await recomputeCustomScores(env, [row.date]);
+  return { found: true, date: row.date, mealName: row.meal_name, googleDeleted };
+}
+
+app.post("/api/log/meal/delete", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { id?: string };
+  const id = String(body.id || "").trim();
+  if (!id) return c.json({ error: "Missing meal id" }, 400);
+  const res = await deleteMealById(c.env, id);
+  if (!res.found) return c.json({ error: "Meal not found" }, 404);
+  return c.json({ deleted: true, id, date: res.date, mealName: res.mealName, googleDeleted: res.googleDeleted });
+});
+
 const workoutSchema = z.object({
   name: z.string().min(1).max(120),
   exerciseType: z.string().default("STRENGTH_TRAINING"),
@@ -562,6 +607,14 @@ app.post("/api/coach/confirm/:messageId", async (c) => {
       ).bind(JSON.stringify(exercises), new Date().toISOString(), planRow.id).run();
       wroteAny = true;
       saved.push(`Updated ${pu.dayOfWeek} workout plan`);
+    } else if (draft.type === "delete_meals" && draft.deleteMeals?.length) {
+      for (const dm of draft.deleteMeals) {
+        const res = await deleteMealById(c.env, dm.id);
+        if (res.found) {
+          wroteAny = true;
+          saved.push(`Deleted: ${res.mealName || dm.mealName}${res.googleDeleted ? "" : " (hidden locally; 3rd-party entry)"}`);
+        }
+      }
     }
   } catch (err) {
     if (!wroteAny) {

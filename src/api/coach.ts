@@ -3,7 +3,7 @@ import { getISTParts, logJson, shiftDateYmd } from "./env";
 import { computeCurrentStreak, getGoals } from "./algo";
 
 export interface CoachDraft {
-  type: "logs" | "plan_update";
+  type: "logs" | "plan_update" | "delete_meals";
   meals?: Array<{
     mealName: string;
     mealType: "BREAKFAST" | "LUNCH" | "DINNER" | "SNACK";
@@ -22,6 +22,11 @@ export interface CoachDraft {
     exerciseType: string;
     durationMin: number;
     notes?: string;
+  }>;
+  deleteMeals?: Array<{
+    id: string;
+    mealName: string;
+    caloriesKcal?: number;
   }>;
   planUpdate?: {
     dayOfWeek: string;
@@ -102,9 +107,9 @@ export async function buildCoachContext(env: Env) {
       day_of_week: string; split_focus: string; target_duration_min: string; exercises_json: string;
     }>(),
     env.DB.prepare(
-      "SELECT meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source, start_time FROM nutrition_logs WHERE date = ? ORDER BY start_time ASC"
+      "SELECT id, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source, start_time FROM nutrition_logs WHERE date = ? ORDER BY start_time ASC"
     ).bind(today).all<{
-      meal_type: string; meal_name: string; calories_kcal: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number; source: string; start_time: string;
+      id: string; meal_type: string; meal_name: string; calories_kcal: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number; source: string; start_time: string;
     }>(),
     env.DB.prepare(
       "SELECT volume_ml, drink_type, source, start_time FROM hydration_logs WHERE date = ? ORDER BY start_time ASC"
@@ -359,7 +364,7 @@ export async function askCoach(
     ? todayMeals
         .map(
           (m) =>
-            `  - [${m.meal_type}] ${m.meal_name}: ${m.calories_kcal} kcal | P ${m.protein_g}g | C ${m.carbs_g}g | F ${m.fat_g}g | Fib ${m.fiber_g}g (${m.source})`
+            `  - [id=${m.id}] [${m.meal_type}] ${m.meal_name}: ${m.calories_kcal} kcal | P ${m.protein_g}g | C ${m.carbs_g}g | F ${m.fat_g}g | Fib ${m.fiber_g}g (${m.source})`
         )
         .join("\n")
     : "  - (No meals logged yet today)";
@@ -450,10 +455,14 @@ Respond ONLY with a valid JSON object (no markdown fences):
     "hydration": [{ "volumeMl": 500, "drinkType": "water|chia_water" }],
     "workouts": [{ "name": "...", "exerciseType": "STRENGTH_TRAINING", "durationMin": 60, "notes": "..." }]
   } OR {
+    "type": "delete_meals",
+    "deleteMeals": [{ "id": "EXACT_ID_FROM_TODAY_LOGGED_MEALS", "mealName": "...", "caloriesKcal": 0 }]
+  } OR {
     "type": "plan_update",
     "planUpdate": { "dayOfWeek": "Mon|Tue|Wed|Thu|Fri|Sat|Sun", "addExercise": { "name": "...", "weightNote": "...", "status": "add" }, "removeExerciseName": "..." }
   }
-}`;
+}
+Note: When the user asks to delete/remove a meal log (even a duplicate or 3rd-party entry), NEVER say you cannot delete it. Match it to TODAY'S LOGGED MEALS by name/calories, emit a "delete_meals" draft with its exact id so the user can confirm deletion with 1 tap (3rd-party entries are automatically hidden locally and never re-imported by sync).`;
 
   let reply = "";
   let draft: CoachDraft | null = null;

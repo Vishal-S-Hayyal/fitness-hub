@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Trash2 } from "lucide-react";
 import { apiFetch } from "../lib/api";
 
 interface Props {
@@ -70,6 +71,8 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
   const [data, setData] = useState<TodayDietPayload | null>(null);
   const [metOpen, setMetOpen] = useState(false);
   const [loggingWater, setLoggingWater] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
   const selectedDate = shiftYmd(todayIst, -dayOffset);
@@ -79,6 +82,32 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
       .then(setData)
       .catch(() => {});
   }, [selectedDate, refreshTick]);
+
+  const deleteMeal = async (m: MealRow) => {
+    if (confirmDeleteId !== m.id) {
+      setConfirmDeleteId(m.id);
+      return;
+    }
+    if (deletingId) return;
+    setDeletingId(m.id);
+    try {
+      const res = await apiFetch<{ deleted: boolean; googleDeleted: boolean }>("/api/log/meal/delete", {
+        method: "POST",
+        body: JSON.stringify({ id: m.id })
+      });
+      setConfirmDeleteId(null);
+      onToast(
+        res.googleDeleted
+          ? `Deleted ${m.meal_name} ✓`
+          : `Removed ${m.meal_name} locally (3rd-party entry won't re-sync)`
+      );
+      onLogged();
+    } catch (e) {
+      onToast(`Delete failed: ${e instanceof Error ? e.message : "Error"}`);
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const addWater = async (ml: number) => {
     if (loggingWater) return;
@@ -248,18 +277,37 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
             )}
           </div>
         ) : (
-          (data?.meals || []).map((m) => (
-            <div key={m.id} className="flex justify-between items-center border-b last:border-0 pb-2 last:pb-0 text-[13px]" style={{ borderColor: "var(--border)" }}>
-              <div className="min-w-0">
-                <div className="font-bold truncate">{m.meal_name}</div>
-                <div className="text-[12px] text-[var(--muted)]">{m.meal_type}</div>
+          (data?.meals || []).map((m) => {
+            const isConfirm = confirmDeleteId === m.id;
+            const isDel = deletingId === m.id;
+            return (
+              <div key={m.id} className="flex justify-between items-center gap-2 border-b last:border-0 pb-2 last:pb-0 text-[13px]" style={{ borderColor: "var(--border)" }}>
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold truncate">{m.meal_name}</div>
+                  <div className="text-[12px] text-[var(--muted)]">{m.meal_type}</div>
+                </div>
+                <div className="text-right tabular shrink-0">
+                  <div className="font-extrabold" style={{ color: "var(--orange)" }}>{m.calories_kcal} kcal</div>
+                  <div className="text-[11px]" style={{ color: "var(--teal)" }}>{Math.round(m.protein_g)}g P · {Math.round(m.fiber_g)}g Fib</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isDel}
+                  onClick={() => deleteMeal(m)}
+                  onBlur={() => { if (confirmDeleteId === m.id) setConfirmDeleteId(null); }}
+                  className={`shrink-0 rounded-full border-0 cursor-pointer transition-colors disabled:opacity-50 inline-flex items-center justify-center ${
+                    isConfirm
+                      ? "px-2.5 h-8 bg-[var(--rose)] text-white text-[11.5px] font-bold"
+                      : "w-8 h-8 fh-soft text-[var(--muted)] hover:text-[var(--rose)]"
+                  }`}
+                  aria-label={isConfirm ? `Confirm delete ${m.meal_name}` : `Delete ${m.meal_name}`}
+                  title={isConfirm ? "Tap again to delete" : "Delete meal"}
+                >
+                  {isConfirm ? (isDel ? "…" : "Delete?") : <Trash2 className="w-4 h-4" />}
+                </button>
               </div>
-              <div className="text-right tabular shrink-0 ml-2">
-                <div className="font-extrabold" style={{ color: "var(--orange)" }}>{m.calories_kcal} kcal</div>
-                <div className="text-[9.5px]" style={{ color: "var(--teal)" }}>{Math.round(m.protein_g)}g P · {Math.round(m.fiber_g)}g Fib</div>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </section>
     </div>

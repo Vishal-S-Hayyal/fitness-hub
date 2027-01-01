@@ -471,6 +471,14 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
        fiber_g=CASE WHEN excluded.fiber_g > 0 THEN excluded.fiber_g ELSE nutrition_logs.fiber_g END,
        updated_at=excluded.updated_at`
   );
+  const deletedNutIds = new Set<string>();
+  try {
+    const delRows = await env.DB.prepare("SELECT id FROM deleted_logs WHERE kind = 'nutrition'").all<{ id: string }>();
+    for (const r of delRows.results || []) deletedNutIds.add(r.id);
+  } catch {
+    // Table is created lazily on first delete.
+  }
+
   const nutBatch: D1PreparedStatement[] = [];
   const nutDedupeStmt = env.DB.prepare(
     `DELETE FROM nutrition_logs
@@ -495,6 +503,7 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
     const date = isoToIstDate(startTime);
     if (date < startDate) continue;
     const id = String(dp.dataPointName || dp.name || dp.id || `nut_${startTime}`);
+    if (deletedNutIds.has(id)) continue;
     touchedDates.add(date);
     const mealName = String(nl.foodDisplayName || "Meal");
     const kcal = Math.round(extractNumber(nl, ["energy.kcal", "calories.kcal", "calories"]) ?? 0);
