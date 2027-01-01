@@ -3,7 +3,7 @@ import { ArrowUp, Check, ChevronUp, Mic, MicOff, Plus, Sparkles, SquarePen, X } 
 import { apiFetch } from "../lib/api";
 
 interface ChatActionBadge {
-  kind: "added_meal" | "updated_meal" | "deleted_meal" | "added_water";
+  kind: "added_meal" | "updated_meal" | "deleted_meal" | "added_water" | "error";
   label: string;
 }
 
@@ -523,19 +523,22 @@ export default function CoachPage({
                   {renderMarkdown(m.content)}
                   {actions.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {actions.map((a, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px] font-semibold"
-                          style={{
-                            background: a.kind === "deleted_meal" ? "rgba(251,113,133,0.14)" : "rgba(45,212,191,0.14)",
-                            color: a.kind === "deleted_meal" ? "var(--rose)" : "var(--teal)"
-                          }}
-                        >
-                          <Check className="w-3 h-3" />
-                          {a.label}
-                        </span>
-                      ))}
+                      {actions.map((a, idx) => {
+                        const isErr = a.kind === "error" || a.kind === "deleted_meal";
+                        return (
+                          <span
+                            key={idx}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px] font-semibold"
+                            style={{
+                              background: isErr ? "rgba(251,113,133,0.14)" : "rgba(45,212,191,0.14)",
+                              color: isErr ? "var(--rose)" : "var(--teal)"
+                            }}
+                          >
+                            {a.kind === "error" ? <X className="w-3 h-3" /> : <Check className="w-3 h-3" />}
+                            {a.label}
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

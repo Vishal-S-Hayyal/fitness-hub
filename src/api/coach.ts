@@ -27,7 +27,7 @@ export interface CoachDraft {
 }
 
 export interface ChatActionBadge {
-  kind: "added_meal" | "updated_meal" | "deleted_meal" | "added_water";
+  kind: "added_meal" | "updated_meal" | "deleted_meal" | "added_water" | "error";
   label: string;
 }
 
@@ -51,10 +51,11 @@ const GEMINI_TOOLS = [
     functionDeclarations: [
       {
         name: "add_meal",
-        description: "Log a new meal to today's nutrition log. Do NOT use this to change an existing meal's type — use update_meal instead.",
+        description: "Log a new meal to nutrition_logs (defaults to today; pass date YYYY-MM-DD to log for yesterday or a previous day). Do NOT use this to change an existing meal's type — use update_meal instead.",
         parameters: {
           type: "OBJECT",
           properties: {
+            date: { type: "STRING", description: "Optional YYYY-MM-DD date in IST (defaults to today)" },
             mealName: { type: "STRING" },
             mealType: { type: "STRING", enum: ["BREAKFAST", "LUNCH", "DINNER", "SNACK"] },
             caloriesKcal: { type: "NUMBER" },
@@ -68,11 +69,12 @@ const GEMINI_TOOLS = [
       },
       {
         name: "update_meal",
-        description: "Update an existing logged meal in place by its exact id from TODAY'S MEALS (e.g. move BREAKFAST to LUNCH, rename, or adjust macros). Never duplicates.",
+        description: "Update an existing logged meal in place (today OR any previous day in RECENT MEALS) by its exact id (or unique mealName match). Never duplicates.",
         parameters: {
           type: "OBJECT",
           properties: {
-            id: { type: "STRING", description: "Exact id from TODAY'S MEALS" },
+            id: { type: "STRING", description: "Exact id from RECENT MEALS (or suffix)" },
+            date: { type: "STRING", description: "Optional YYYY-MM-DD to move/filter the meal" },
             mealType: { type: "STRING", enum: ["BREAKFAST", "LUNCH", "DINNER", "SNACK"] },
             mealName: { type: "STRING" },
             caloriesKcal: { type: "NUMBER" },
@@ -86,21 +88,22 @@ const GEMINI_TOOLS = [
       },
       {
         name: "delete_meal",
-        description: "Delete a logged meal by its exact id from TODAY'S MEALS.",
+        description: "Delete a logged meal (today OR any previous day in RECENT MEALS) by its exact id.",
         parameters: {
           type: "OBJECT",
           properties: {
-            id: { type: "STRING", description: "Exact id from TODAY'S MEALS" }
+            id: { type: "STRING", description: "Exact id from RECENT MEALS" }
           },
           required: ["id"]
         }
       },
       {
         name: "add_water",
-        description: "Log water or chia water intake for today.",
+        description: "Log water or chia water intake (defaults to today; pass date YYYY-MM-DD for previous days).",
         parameters: {
           type: "OBJECT",
           properties: {
+            date: { type: "STRING", description: "Optional YYYY-MM-DD date in IST" },
             volumeMl: { type: "NUMBER" },
             drinkType: { type: "STRING", enum: ["water", "chia_water"] }
           },
@@ -111,6 +114,40 @@ const GEMINI_TOOLS = [
   }
 ];
 
+async function findMealFlexible(env: Env, idOrHint: string, mealNameHint?: string) {
+  type Row = {
+    id: string; date: string; meal_type: string; meal_name: string;
+    calories_kcal: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number;
+  };
+  const cols = "id, date, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g";
+  const cleanId = idOrHint.trim();
+
+  if (cleanId) {
+    const exact = await env.DB.prepare(`SELECT ${cols} FROM nutrition_logs WHERE id = ?`).bind(cleanId).first<Row>();
+    if (exact) return exact;
+
+    const suffix = await env.DB.prepare(
+      `SELECT ${cols} FROM nutrition_logs WHERE id LIKE ? ORDER BY date DESC, updated_at DESC LIMIT 1`
+    ).bind(`%${cleanId}`).first<Row>();
+    if (suffix) return suffix;
+  }
+
+  const nameQ = (mealNameHint || "").trim();
+  if (nameQ.length >= 3) {
+    const byName = await env.DB.prepare(
+      `SELECT ${cols} FROM nutrition_logs WHERE LOWER(meal_name) LIKE ? ORDER BY date DESC, updated_at DESC LIMIT 1`
+    ).bind(`%${nameQ.toLowerCase()}%`).first<Row>();
+    if (byName) return byName;
+  }
+
+  return null;
+}
+
+function validYmd(s: unknown, fallback: string): string {
+  const str = String(s || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(str) ? str : fallback;
+}
+
 async function executeToolCall(
   env: Env,
   today: string,
@@ -120,6 +157,7 @@ async function executeToolCall(
   const nowIso = new Date().toISOString();
 
   if (name === "add_meal") {
+    const targetDate = validYmd(args.date, today);
     const mealName = String(args.mealName || "").trim();
     const rawType = String(args.mealType || "SNACK").toUpperCase();
     const mealType = (["BREAKFAST", "LUNCH", "DINNER", "SNACK"].includes(rawType) ? rawType : "SNACK") as
@@ -132,28 +170,31 @@ async function executeToolCall(
     if (!mealName) return null;
 
     let id = `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    let startTime = nowIso;
-    let endTime = nowIso;
+    let startTime = targetDate === today ? nowIso : `${targetDate}T12:00:00+05:30`;
+    let endTime = startTime;
     let source = "manual";
 
-    const tokenRes = await getValidGoogleAccessToken(env).catch(() => ({ error: "no_token", status: 401 }));
-    if (!("error" in tokenRes)) {
-      try {
-        const created = await createMealLog(tokenRes.token, {
-          mealName,
-          mealType,
-          caloriesKcal,
-          proteinGrams,
-          carbsGrams,
-          fatGrams,
-          fiberGrams
-        });
-        id = created.id;
-        startTime = created.startTime;
-        endTime = created.endTime;
-        source = "chat";
-      } catch (e) {
-        logJson("warn", "gemini_add_meal_google_failed", { error: String(e).slice(0, 160) });
+    // Only push live to Google Health when logging for today
+    if (targetDate === today) {
+      const tokenRes = await getValidGoogleAccessToken(env).catch(() => ({ error: "no_token", status: 401 }));
+      if (!("error" in tokenRes)) {
+        try {
+          const created = await createMealLog(tokenRes.token, {
+            mealName,
+            mealType,
+            caloriesKcal,
+            proteinGrams,
+            carbsGrams,
+            fatGrams,
+            fiberGrams
+          });
+          id = created.id;
+          startTime = created.startTime;
+          endTime = created.endTime;
+          source = "chat";
+        } catch (e) {
+          logJson("warn", "gemini_add_meal_google_failed", { error: String(e).slice(0, 160) });
+        }
       }
     }
 
@@ -161,26 +202,26 @@ async function executeToolCall(
       `INSERT OR REPLACE INTO nutrition_logs
        (id, date, start_time, end_time, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(id, today, startTime, endTime, mealType, mealName, caloriesKcal, proteinGrams, carbsGrams, fatGrams, fiberGrams, source, nowIso).run();
-    await recomputeCustomScores(env, [today]);
+    ).bind(id, targetDate, startTime, endTime, mealType, mealName, caloriesKcal, proteinGrams, carbsGrams, fatGrams, fiberGrams, source, nowIso).run();
+    await recomputeCustomScores(env, [targetDate]);
 
     return {
-      badge: { kind: "added_meal", label: `Logged ${mealName} → ${mealType} (${caloriesKcal} kcal)` },
-      resultText: `Added meal id=${id} "${mealName}" as ${mealType} (${caloriesKcal} kcal, P ${proteinGrams}g, C ${carbsGrams}g, F ${fatGrams}g, Fib ${fiberGrams}g).`
+      badge: { kind: "added_meal", label: `Logged ${mealName} → ${mealType} (${targetDate}, ${caloriesKcal} kcal)` },
+      resultText: `Added meal id=${id} on ${targetDate}: "${mealName}" as ${mealType} (${caloriesKcal} kcal, P ${proteinGrams}g, C ${carbsGrams}g, F ${fatGrams}g, Fib ${fiberGrams}g).`
     };
   }
 
   if (name === "update_meal") {
     const id = String(args.id || "").trim();
-    if (!id) return null;
-    const row = await env.DB.prepare(
-      "SELECT id, date, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g FROM nutrition_logs WHERE id = ?"
-    ).bind(id).first<{
-      id: string; date: string; meal_type: string; meal_name: string;
-      calories_kcal: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number;
-    }>();
-    if (!row) return { badge: { kind: "updated_meal", label: "Meal not found" }, resultText: `Error: meal id=${id} not found.` };
+    const row = await findMealFlexible(env, id, typeof args.mealName === "string" ? args.mealName : undefined);
+    if (!row) {
+      return {
+        badge: { kind: "error", label: "Meal not found" },
+        resultText: `Could not find meal matching "${id || args.mealName || ""}" in recent logs.`
+      };
+    }
 
+    const newDate = args.date ? validYmd(args.date, row.date) : row.date;
     const rawType = args.mealType ? String(args.mealType).toUpperCase() : row.meal_type;
     const newType = ["BREAKFAST", "LUNCH", "DINNER", "SNACK"].includes(rawType) ? rawType : row.meal_type;
     const newName = args.mealName ? String(args.mealName).trim() : row.meal_name;
@@ -192,72 +233,79 @@ async function executeToolCall(
 
     await env.DB.prepare(
       `UPDATE nutrition_logs
-       SET meal_type=?, meal_name=?, calories_kcal=?, protein_g=?, carbs_g=?, fat_g=?, fiber_g=?, updated_at=?
+       SET date=?, meal_type=?, meal_name=?, calories_kcal=?, protein_g=?, carbs_g=?, fat_g=?, fiber_g=?, updated_at=?
        WHERE id=?`
-    ).bind(newType, newName, newKcal, newP, newC, newF, newFib, nowIso, id).run();
-    await recomputeCustomScores(env, [row.date]);
+    ).bind(newDate, newType, newName, newKcal, newP, newC, newF, newFib, nowIso, row.id).run();
+    const recomputeDates = newDate === row.date ? [row.date] : [row.date, newDate];
+    await recomputeCustomScores(env, recomputeDates);
 
     return {
-      badge: { kind: "updated_meal", label: `Updated ${newName} → ${newType}` },
-      resultText: `Updated meal id=${id} in place: "${newName}" is now ${newType} (${newKcal} kcal, P ${newP}g, C ${newC}g, F ${newF}g, Fib ${newFib}g).`
+      badge: { kind: "updated_meal", label: `Updated ${newName} → ${newType} (${newDate})` },
+      resultText: `Updated meal id=${row.id} on ${newDate} in place: "${newName}" is now ${newType} (${newKcal} kcal, P ${newP}g, C ${newC}g, F ${newF}g, Fib ${newFib}g).`
     };
   }
 
   if (name === "delete_meal") {
     const id = String(args.id || "").trim();
-    if (!id) return null;
-    const row = await env.DB.prepare("SELECT id, date, meal_name FROM nutrition_logs WHERE id = ?")
-      .bind(id).first<{ id: string; date: string; meal_name: string }>();
-    if (!row) return { badge: { kind: "deleted_meal", label: "Meal not found" }, resultText: `Error: meal id=${id} not found.` };
+    const row = await findMealFlexible(env, id);
+    if (!row) {
+      return {
+        badge: { kind: "error", label: "Meal not found" },
+        resultText: `Could not find meal matching "${id}" in recent logs.`
+      };
+    }
 
     const tokenRes = await getValidGoogleAccessToken(env).catch(() => ({ error: "no_token", status: 401 }));
     if (!("error" in tokenRes)) {
-      await deleteMealLog(tokenRes.token, id).catch(() => false);
+      await deleteMealLog(tokenRes.token, row.id).catch(() => false);
     }
     await env.DB.prepare(
       "CREATE TABLE IF NOT EXISTS deleted_logs (id TEXT PRIMARY KEY, kind TEXT NOT NULL, deleted_at TEXT NOT NULL)"
     ).run();
     await env.DB.batch([
-      env.DB.prepare("INSERT OR REPLACE INTO deleted_logs (id, kind, deleted_at) VALUES (?, 'nutrition', ?)").bind(id, nowIso),
-      env.DB.prepare("DELETE FROM nutrition_logs WHERE id = ?").bind(id)
+      env.DB.prepare("INSERT OR REPLACE INTO deleted_logs (id, kind, deleted_at) VALUES (?, 'nutrition', ?)").bind(row.id, nowIso),
+      env.DB.prepare("DELETE FROM nutrition_logs WHERE id = ?").bind(row.id)
     ]);
     await recomputeCustomScores(env, [row.date]);
 
     return {
-      badge: { kind: "deleted_meal", label: `Deleted ${row.meal_name}` },
-      resultText: `Deleted meal id=${id} "${row.meal_name}".`
+      badge: { kind: "deleted_meal", label: `Deleted ${row.meal_name} (${row.date})` },
+      resultText: `Deleted meal id=${row.id} "${row.meal_name}" from ${row.date}.`
     };
   }
 
   if (name === "add_water") {
+    const targetDate = validYmd(args.date, today);
     const volumeMl = Math.max(1, Math.round(Number(args.volumeMl) || 0));
     const drinkType = args.drinkType === "chia_water" ? "chia_water" : "water";
     let id = `hyd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    let startTime = nowIso;
-    let endTime = nowIso;
+    let startTime = targetDate === today ? nowIso : `${targetDate}T12:00:00+05:30`;
+    let endTime = startTime;
     let source = "manual";
 
-    const tokenRes = await getValidGoogleAccessToken(env).catch(() => ({ error: "no_token", status: 401 }));
-    if (!("error" in tokenRes)) {
-      try {
-        const created = await createHydrationLog(tokenRes.token, volumeMl);
-        id = created.id;
-        startTime = created.startTime;
-        endTime = created.endTime;
-        source = "chat";
-      } catch {
-        // local D1 fallback
+    if (targetDate === today) {
+      const tokenRes = await getValidGoogleAccessToken(env).catch(() => ({ error: "no_token", status: 401 }));
+      if (!("error" in tokenRes)) {
+        try {
+          const created = await createHydrationLog(tokenRes.token, volumeMl);
+          id = created.id;
+          startTime = created.startTime;
+          endTime = created.endTime;
+          source = "chat";
+        } catch {
+          // local D1 fallback
+        }
       }
     }
 
     await env.DB.prepare(
       "INSERT OR REPLACE INTO hydration_logs (id, date, start_time, end_time, volume_ml, drink_type, source, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(id, today, startTime, endTime, volumeMl, drinkType, source, nowIso).run();
-    await recomputeCustomScores(env, [today]);
+    ).bind(id, targetDate, startTime, endTime, volumeMl, drinkType, source, nowIso).run();
+    await recomputeCustomScores(env, [targetDate]);
 
     return {
-      badge: { kind: "added_water", label: `Logged ${volumeMl} ml ${drinkType === "chia_water" ? "chia water" : "water"}` },
-      resultText: `Logged ${volumeMl} ml ${drinkType}.`
+      badge: { kind: "added_water", label: `Logged ${volumeMl} ml ${drinkType === "chia_water" ? "chia water" : "water"} (${targetDate})` },
+      resultText: `Logged ${volumeMl} ml ${drinkType} on ${targetDate}.`
     };
   }
 
@@ -273,10 +321,14 @@ async function buildContextSnapshot(env: Env) {
   const [goals, streak, mealsRes, waterRes, actRes, scoreRes, sleepRes, vitalsRes, workoutsRes, historyRes] = await Promise.all([
     getGoals(env),
     computeCurrentStreak(env),
-    env.DB.prepare("SELECT id, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source FROM nutrition_logs WHERE date = ? ORDER BY start_time ASC").bind(today).all<{
-      id: string; meal_type: string; meal_name: string; calories_kcal: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number; source: string;
+    env.DB.prepare(
+      "SELECT date, id, meal_type, meal_name, calories_kcal, protein_g, carbs_g, fat_g, fiber_g, source FROM nutrition_logs WHERE date >= ? ORDER BY date DESC, start_time ASC LIMIT 80"
+    ).bind(d7Start).all<{
+      date: string; id: string; meal_type: string; meal_name: string; calories_kcal: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number; source: string;
     }>(),
-    env.DB.prepare("SELECT volume_ml, drink_type FROM hydration_logs WHERE date = ?").bind(today).all<{ volume_ml: number; drink_type: string }>(),
+    env.DB.prepare(
+      "SELECT date, id, volume_ml, drink_type FROM hydration_logs WHERE date >= ? ORDER BY date DESC, start_time ASC LIMIT 40"
+    ).bind(d7Start).all<{ date: string; id: string; volume_ml: number; drink_type: string }>(),
     env.DB.prepare("SELECT date, steps, distance_km, active_zone_minutes, active_burn_kcal, total_calories_kcal FROM daily_activity WHERE date >= ? ORDER BY date DESC").bind(d7Start).all(),
     env.DB.prepare("SELECT date, calories_in, protein_g, carbs_g, fat_g, fiber_g, water_ml, net_deficit_kcal, custom_readiness_score FROM daily_custom_scores WHERE date >= ? ORDER BY date DESC").bind(d7Start).all(),
     env.DB.prepare("SELECT date, duration_min, deep_min, rem_min, light_min, awake_min, efficiency_pct FROM sleep_sessions WHERE date >= ? ORDER BY date DESC, duration_min DESC").bind(d7Start).all(),
@@ -288,6 +340,7 @@ async function buildContextSnapshot(env: Env) {
   return {
     ist,
     today,
+    yesterday: shiftDateYmd(today, -1),
     weekday,
     goals,
     streak,
@@ -317,28 +370,28 @@ export async function askCoach(
     .run();
 
   const mealsText = ctx.meals.length
-    ? ctx.meals.map((m) => `- id=${m.id} | ${m.meal_type} | ${m.meal_name} | ${m.calories_kcal} kcal, P ${m.protein_g}g, C ${m.carbs_g}g, F ${m.fat_g}g, Fib ${m.fiber_g}g`).join("\n")
-    : "- (none logged yet)";
+    ? ctx.meals.map((m) => `- [${m.date}] id=${m.id} | ${m.meal_type} | ${m.meal_name} | ${m.calories_kcal} kcal, P ${m.protein_g}g, C ${m.carbs_g}g, F ${m.fat_g}g, Fib ${m.fiber_g}g`).join("\n")
+    : "- (no meals logged in the last 7 days)";
 
   const systemPrompt = `You are Gemini, integrated as the user's personal Fitness Hub assistant.
-Current time: ${ctx.today} (${ctx.weekday}), ${String(ctx.ist.hour).padStart(2, "0")}:${String(ctx.ist.minute).padStart(2, "0")} IST.
+Current time: ${ctx.today} (${ctx.weekday}), ${String(ctx.ist.hour).padStart(2, "0")}:${String(ctx.ist.minute).padStart(2, "0")} IST (yesterday was ${ctx.yesterday}).
 
-Talk naturally, clearly, and concisely just like the Gemini app. Use exact numbers from the user's live health database below.
+Talk naturally, clearly, and concisely just like the Gemini app. Use exact numbers and exact meal IDs from the live database below (covering TODAY, YESTERDAY, and the LAST 7 DAYS — never guess or reuse IDs from old chat messages).
 When showing a meal or full-day macro breakdown, include a 6-column markdown table:
 | Item | Kcal | Prot | Carb | Fat | Fib |
 with a TOTAL row (the app renders it as a clean dark macro card).
-When the user asks to log, move/edit, or delete a meal or water, call the appropriate tool directly:
-- To move/change an existing meal's type or macros: ALWAYS call update_meal with its exact id (never duplicate with add_meal).
-- To log a brand new meal: call add_meal.
-- To delete a meal: call delete_meal with its exact id.
-- To log water: call add_water.
+When the user asks to log, move/edit, or delete a meal or water (for today OR any previous day), call the tool directly:
+- To move/change an existing meal's type or macros (e.g. BREAKFAST -> LUNCH): ALWAYS call update_meal with its exact id from RECENT MEALS below (never duplicate with add_meal).
+- To log a brand new meal: call add_meal (pass date="YYYY-MM-DD" if it's for yesterday or a past day).
+- To delete a meal: call delete_meal with its exact id from RECENT MEALS.
+- To log water: call add_water (pass date="YYYY-MM-DD" for past days).
 
 GOALS: ${ctx.goals.daily_calories_cap_min}–${ctx.goals.daily_calories_cap} kcal | ${ctx.goals.daily_protein_g}g+ P | ${ctx.goals.daily_fiber_min_g}–${ctx.goals.daily_fiber_goal_g}g Fib | ${ctx.goals.daily_water_ml} ml water | ${ctx.goals.daily_steps} steps | ${ctx.goals.daily_active_zone_min} AZM | ${ctx.goals.daily_sleep_hours}h sleep | Streak ${ctx.streak.streak}d
 
-TODAY'S MEALS (${ctx.today}):
+RECENT MEALS (LAST 7 DAYS — today=${ctx.today}, yesterday=${ctx.yesterday}):
 ${mealsText}
 
-TODAY'S WATER: ${JSON.stringify(ctx.water)}
+RECENT WATER (LAST 7 DAYS): ${JSON.stringify(ctx.water)}
 LAST 7 DAYS ACTIVITY: ${JSON.stringify(ctx.activity7)}
 LAST 7 DAYS SCORES: ${JSON.stringify(ctx.scores7)}
 LAST 7 DAYS SLEEP: ${JSON.stringify(ctx.sleep7)}
