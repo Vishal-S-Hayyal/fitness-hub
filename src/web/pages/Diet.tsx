@@ -24,6 +24,7 @@ interface MealRow {
 interface TodayDietPayload {
   date: string;
   goals: {
+    daily_calories_cap_min: number;
     daily_calories_cap: number;
     daily_protein_g: number;
     daily_fiber_min_g: number;
@@ -66,7 +67,6 @@ function BarRow({ label, cur, goal, color, note }: { label: string; cur: number;
 }
 
 export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
-  const [range, setRange] = useState<"D" | "7D" | "14D" | "30D">("D");
   const [dayOffset, setDayOffset] = useState(0);
   const [data, setData] = useState<TodayDietPayload | null>(null);
   const [metOpen, setMetOpen] = useState(false);
@@ -124,8 +124,10 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
   };
 
   const kcalIn = data?.score?.calories_in ?? data?.meals?.reduce((s, m) => s + (m.calories_kcal || 0), 0) ?? 0;
-  const kcalCap = 2000;
+  const kcalCapMin = data?.goals?.daily_calories_cap_min ?? 1900;
+  const kcalCap = data?.goals?.daily_calories_cap ?? 2100;
   const watchBurn = data?.activity?.total_calories_kcal ?? 0;
+  const hasDeficit = watchBurn > 0 && kcalIn > 0;
   const deficit = watchBurn - kcalIn;
   const prot = data?.score?.protein_g ?? 0;
   const carbs = data?.score?.carbs_g ?? 0;
@@ -133,8 +135,10 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
   const fiber = data?.score?.fiber_g ?? 0;
   const waterMl = data?.score?.water_ml ?? 0;
   const waterGoal = data?.goals?.daily_water_ml ?? 3250;
-  const filledGlasses = Math.min(13, Math.floor(waterMl / 250));
-  const needChia = fiber < 25 || waterMl < 3000;
+  const totalGlasses = Math.max(1, Math.round(waterGoal / 250));
+  const filledGlasses = Math.min(totalGlasses, Math.floor(waterMl / 250));
+  const chiaWaterGoal = Math.min(3000, waterGoal);
+  const needChia = fiber < (data?.goals?.daily_fiber_min_g ?? 25) || waterMl < chiaWaterGoal;
 
   // Deterministic Metabolic Load / Insulin-Sensitivity Index (0–100)
   const glTiming = Math.max(0, Math.min(40, 32 + Math.min(8, Math.round(fiber * 0.35)) - (carbs > 220 ? 8 : 0)));
@@ -145,20 +149,6 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
 
   return (
     <div className="space-y-3.5">
-      {/* Static D / 7D / 14D / 30D Pill */}
-      <div className="flex gap-1 p-1 rounded-full fh-card text-[12.5px] font-bold">
-        {(["D", "7D", "14D", "30D"] as const).map((r) => (
-          <button
-            key={r}
-            onClick={() => { setRange(r); setDayOffset(0); }}
-            className="flex-1 py-1 rounded-full cursor-pointer border-0"
-            style={{ background: range === r ? "var(--teal)" : "transparent", color: range === r ? "#041514" : "var(--muted)" }}
-          >
-            {r}
-          </button>
-        ))}
-      </div>
-
       {/* Calorie Cap Card with inline ‹ › (30-day browse) */}
       <section id="calories" className="fh-card rounded-3xl p-4 space-y-3 transition-shadow">
         <div className="flex items-start justify-between gap-2">
@@ -183,47 +173,62 @@ export default function DietPage({ refreshTick, onToast, onLogged }: Props) {
 
         <div className="space-y-1.5">
           <div className="h-3 rounded-full fh-soft overflow-hidden">
-            <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.round((kcalIn / kcalCap) * 100))}%`, background: kcalIn > kcalCap ? "var(--rose)" : "linear-gradient(90deg,#fb923c,#e05d2f)" }} />
+            <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.round((kcalIn / Math.max(1, kcalCap)) * 100))}%`, background: kcalIn > kcalCap ? "var(--rose)" : "linear-gradient(90deg,#fb923c,#e05d2f)" }} />
           </div>
           <div className="flex justify-between text-[11.5px] text-[var(--muted)] tabular">
-            <span>Target band: 1,900–2,100 kcal</span>
-            <span>Deficit: <strong style={{ color: deficit >= 700 ? "var(--green)" : "var(--teal)" }}>{deficit >= 0 ? `−${deficit}` : `+${Math.abs(deficit)}`} kcal</strong></span>
+            <span>Target band: {kcalCapMin.toLocaleString()}–{kcalCap.toLocaleString()} kcal</span>
+            <span>
+              Deficit:{" "}
+              {hasDeficit ? (
+                <strong style={{ color: deficit >= 700 ? "var(--green)" : "var(--teal)" }}>
+                  {deficit >= 0 ? `−${deficit}` : `+${Math.abs(deficit)}`} kcal
+                </strong>
+              ) : (
+                <strong>—</strong>
+              )}
+            </span>
           </div>
         </div>
 
         {/* Horizontal Macro Bars (NO macro circles) */}
         <div className="pt-2 border-t space-y-2.5" style={{ borderColor: "var(--border)" }}>
           <BarRow label="Protein" cur={prot} goal={data?.goals?.daily_protein_g ?? 120} color="var(--teal)" note="Locked cap" />
-          <BarRow label="Dietary Fiber" cur={fiber} goal={data?.goals?.daily_fiber_goal_g ?? 30} color="var(--green)" note="25–30g" />
+          <BarRow label="Dietary Fiber" cur={fiber} goal={data?.goals?.daily_fiber_goal_g ?? 30} color="var(--green)" note={`${data?.goals?.daily_fiber_min_g ?? 25}–${data?.goals?.daily_fiber_goal_g ?? 30}g`} />
           <BarRow label="Carbs" cur={carbs} goal={185} color="var(--cyan)" note={`Net ${Math.max(0, Math.round(carbs - fiber))}g`} />
           <BarRow label="Fat" cur={fat} goal={65} color="var(--amber)" />
         </div>
       </section>
 
-      {/* Hydration (13 glasses = 3.25 L) */}
+      {/* Hydration (dynamic glasses from goals) */}
       <section id="hydration" className="fh-card rounded-3xl p-4 space-y-2.5 transition-shadow">
         <div className="flex items-center justify-between">
           <div>
             <div className="text-[13px] font-bold" style={{ color: "var(--sky)" }}>Hydration · Plain Water</div>
-            <div className="text-[12px] text-[var(--muted)]">Zero-sugar sodas excluded · 13 glasses</div>
+            <div className="text-[12px] text-[var(--muted)]">Zero-sugar sodas excluded · {totalGlasses} glasses</div>
           </div>
           <div className="text-right tabular">
-            <div className="text-lg font-extrabold">{(waterMl / 1000).toFixed(2)}<span className="text-[13px] font-semibold text-[var(--muted)]"> / 3.25 L</span></div>
-            <div className="text-[12px] font-bold" style={{ color: "var(--sky)" }}>{filledGlasses}/13 · {Math.min(100, Math.round((waterMl / waterGoal) * 100))}%</div>
+            <div className="text-lg font-extrabold">{(waterMl / 1000).toFixed(2)}<span className="text-[13px] font-semibold text-[var(--muted)]"> / {(waterGoal / 1000).toFixed(2)} L</span></div>
+            <div className="text-[12px] font-bold" style={{ color: "var(--sky)" }}>{filledGlasses}/{totalGlasses} · {Math.min(100, Math.round((waterMl / Math.max(1, waterGoal)) * 100))}%</div>
           </div>
         </div>
-        <div className="grid gap-1" style={{ gridTemplateColumns: "repeat(13,1fr)" }}>
-          {Array.from({ length: 13 }, (_, i) => (
+        <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${totalGlasses},1fr)` }}>
+          {Array.from({ length: totalGlasses }, (_, i) => (
             <div key={i} className="h-6 rounded-md" style={{ background: i < filledGlasses ? "linear-gradient(180deg,#38bdf8,#0284c7)" : "var(--surface-2)" }} />
           ))}
         </div>
-        <div className="grid grid-cols-3 gap-1.5 text-[12.5px] font-bold" style={{ color: "var(--sky)" }}>
-          {[250, 500, 1000].map((ml) => (
-            <button key={ml} disabled={loggingWater} onClick={() => addWater(ml)} className="py-2 rounded-xl fh-soft cursor-pointer border-0 disabled:opacity-50">
-              {ml === 1000 ? "+1 L" : `+${ml} ml`}
-            </button>
-          ))}
-        </div>
+        {dayOffset === 0 ? (
+          <div className="grid grid-cols-3 gap-1.5 text-[12.5px] font-bold" style={{ color: "var(--sky)" }}>
+            {[250, 500, 1000].map((ml) => (
+              <button key={ml} disabled={loggingWater} onClick={() => addWater(ml)} className="py-2 rounded-xl fh-soft cursor-pointer border-0 disabled:opacity-50">
+                {ml === 1000 ? "+1 L" : `+${ml} ml`}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="text-[12px] text-[var(--muted)] text-center py-1">
+            Viewing {selectedDate} · tap ↺ on Calorie Cap to log today&apos;s water
+          </div>
+        )}
       </section>
 
       {/* Expanded Metabolic Load / Insulin-Sensitivity Index */}

@@ -69,7 +69,7 @@ export async function recomputeCustomScores(env: Env, dates: string[]): Promise<
         "SELECT COALESCE(SUM(volume_ml),0) AS ml FROM hydration_logs WHERE date = ?"
       ).bind(date).first<{ ml: number }>(),
       env.DB.prepare(
-        "SELECT COALESCE(SUM(duration_min),0) AS min FROM sleep_sessions WHERE date = ?"
+        "SELECT duration_min AS min FROM sleep_sessions WHERE date = ? ORDER BY (deep_min + rem_min + light_min) DESC, duration_min DESC LIMIT 1"
       ).bind(date).first<{ min: number }>(),
       env.DB.prepare("SELECT hrv_ms, rhr_bpm FROM vitals_daily WHERE date = ?").bind(date).first<{
         hrv_ms: number | null; rhr_bpm: number | null;
@@ -102,8 +102,9 @@ export async function recomputeCustomScores(env: Env, dates: string[]): Promise<
     const metDeficit = calIn > 0 && netDeficit >= goals.deficit_streak_min;
     const streakQualified = metMovement && metDeficit ? 1 : 0;
 
+    const chiaWaterThreshold = Math.min(3000, goals.daily_water_ml);
     const chiaReminder =
-      date === istNow.dateStr && istNow.hour >= 18 && (fiber < goals.daily_fiber_min_g || waterMl < 3000) ? 1 : 0;
+      date === istNow.dateStr && istNow.hour >= 18 && (fiber < goals.daily_fiber_min_g || waterMl < chiaWaterThreshold) ? 1 : 0;
 
     // WHOOP-inspired 14-day rolling personal baseline z-scores
     const hrvVals = (baselineRows.results || []).map((r) => r.hrv_ms).filter((v): v is number => v != null && v > 0);
