@@ -664,6 +664,8 @@ export default function CoachPage({
     if (!isLocalRetry) {
       setInput("");
       setImg(null);
+      textareaRef.current?.blur();
+      onTypingChange?.(false);
     }
 
     setMessages((prev) =>
@@ -1164,7 +1166,6 @@ export default function CoachPage({
               </button>
               <button
                 type="button"
-                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => void send()}
                 disabled={hasGenerating || (!input.trim() && !img)}
                 className="w-9 h-9 rounded-full bg-[#3b82f6] text-white inline-flex items-center justify-center cursor-pointer border-0 disabled:opacity-35 transition-opacity"

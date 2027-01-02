@@ -410,7 +410,13 @@ function FoodAndDrinkTimeline({
                         </div>
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="text-[16px] font-bold text-[var(--text)] leading-tight">{slot.label}</div>
-                          <div className="text-[13.5px] text-[var(--muted)] truncate">{m.meal_name}</div>
+                          <div
+                            className={`text-[13.5px] text-[var(--muted)] ${
+                              isExp ? "whitespace-normal break-words leading-snug" : "truncate"
+                            }`}
+                          >
+                            {m.meal_name}
+                          </div>
                           <div className="text-[12px] text-[var(--muted)] tabular">
                             {fmtTimeIst(m.start_time)} · <strong className="text-[var(--text)]">{Math.round(m.calories_kcal).toLocaleString()} cal</strong>
                           </div>
