@@ -135,14 +135,99 @@ export async function runIncrementalSync(
   const touchedDates = new Set<string>();
   const nowIso = new Date().toISOString();
 
-  // 1) Daily activity rollups (exact official Google Health v4 schemas)
-  const [stepsRes, distRes, activeMinRes, zoneMinRes, activeBurnRes, totalCalRes] = await Promise.all([
+  const hotOnly = triggerType !== "backfill" && lookbackDays <= 2;
+  const emptyListRes = {
+    dataPoints: [] as Array<Record<string, unknown>>,
+    truncated: false,
+    error: undefined as undefined | { endpoint: string; status: number }
+  };
+
+  // Pre-read HR watermark & deleted_logs tombstones in parallel with activity rollups (zero extra latency)
+  const hrFloorIso = `${shiftDateYmd(istToday, -Math.max(1, triggerType === "backfill" ? Math.min(7, lookbackDays) : 1) + 1)}T00:00:00.000Z`;
+  let hrTableExists = false;
+  const watermarkPromise =
+    triggerType === "backfill"
+      ? Promise.resolve(hrFloorIso)
+      : env.DB.prepare("SELECT MAX(ts) AS max_ts FROM heart_rate_samples")
+          .first<{ max_ts: string | null }>()
+          .then((row) => {
+            hrTableExists = true;
+            if (row?.max_ts) {
+              const wmMs = Date.parse(row.max_ts) - 15 * 60_000;
+              const floorMs = Date.now() - 36 * 3600_000;
+              if (!Number.isNaN(wmMs)) return new Date(Math.max(wmMs, floorMs)).toISOString();
+            }
+            return hrFloorIso;
+          })
+          .catch(() => hrFloorIso);
+
+  const deletedNutPromise = env.DB.prepare("SELECT id FROM deleted_logs WHERE kind = 'nutrition'")
+    .all<{ id: string }>()
+    .then((r) => new Set((r.results || []).map((x) => x.id)))
+    .catch(() => new Set<string>());
+
+  const sleepMaxPages = hotOnly ? 1 : Math.min(16, Math.max(2, Math.ceil((lookbackDays * 2.2) / 25)));
+  const exMaxPages = hotOnly ? 1 : Math.min(16, Math.max(2, Math.ceil((lookbackDays * 2.5) / 25)));
+  const logMaxPages = hotOnly ? 1 : Math.min(12, Math.max(1, Math.ceil(lookbackDays / 10)));
+  const vitalsMaxPages = Math.min(4, Math.max(1, Math.ceil(lookbackDays / 90)));
+  const hrMaxPages = triggerType === "backfill" ? 6 : hotOnly ? 1 : 2;
+
+  const stopBeforeStartDate = (dp: Record<string, unknown>, nestedKey: string): boolean => {
+    const obj = (dp[nestedKey] as Record<string, unknown>) || dp;
+    const interval = (obj.interval as Record<string, unknown>) || {};
+    const st = (obj.sampleTime as Record<string, unknown>) || {};
+    const rawTime = String(interval.startTime || interval.endTime || st.physicalTime || dp.updateTime || "");
+    if (!rawTime) return false;
+    const d = isoToIstDate(rawTime);
+    return d < startDate;
+  };
+
+  // Single parallel wave: 6 daily activity rollups + sleep (included in hot sync!) + exercise + nutrition + hydration + HR (+ vitals/body on full sync)
+  const hrStartPromise = watermarkPromise;
+  const [
+    stepsRes,
+    distRes,
+    activeMinRes,
+    zoneMinRes,
+    activeBurnRes,
+    totalCalRes,
+    sleepRes,
+    exerciseRes,
+    nutRes,
+    hydRes,
+    rhrRes,
+    hrvRes,
+    spo2Res,
+    respRes,
+    vo2Res,
+    tempRes,
+    wtRes,
+    bfRes,
+    hrRes,
+    deletedNutIds
+  ] = await Promise.all([
     fetchDailyRollupChunked(accessToken, "steps", startDate, istToday),
     fetchDailyRollupChunked(accessToken, "distance", startDate, istToday),
     fetchDailyRollupChunked(accessToken, "active-minutes", startDate, istToday),
     fetchDailyRollupChunked(accessToken, "active-zone-minutes", startDate, istToday),
     fetchDailyRollupChunked(accessToken, "active-energy-burned", startDate, istToday),
-    fetchDailyRollupChunked(accessToken, "total-calories", startDate, istToday)
+    fetchDailyRollupChunked(accessToken, "total-calories", startDate, istToday),
+    fetchReconcilePaginated(accessToken, "sleep", `sleep.interval.end_time >= "${startIso}" AND sleep.interval.end_time < "${endIso}"`, 25, sleepMaxPages),
+    fetchReconcilePaginated(accessToken, "exercise", `exercise.interval.civil_start_time >= "${startDate}" AND exercise.interval.civil_start_time < "${endDateExclusive}"`, 25, exMaxPages),
+    fetchReconcilePaginated(accessToken, "nutrition-log", undefined, 100, logMaxPages, (dp) => stopBeforeStartDate(dp, "nutritionLog")),
+    fetchReconcilePaginated(accessToken, "hydration-log", undefined, 100, logMaxPages, (dp) => stopBeforeStartDate(dp, "hydrationLog")),
+    hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-resting-heart-rate", undefined, 100, vitalsMaxPages),
+    hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-heart-rate-variability", undefined, 100, vitalsMaxPages),
+    hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-oxygen-saturation", undefined, 100, vitalsMaxPages),
+    hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-respiratory-rate", undefined, 100, vitalsMaxPages),
+    hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-vo2-max", undefined, 100, vitalsMaxPages),
+    hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-sleep-temperature-derivations", undefined, 100, vitalsMaxPages),
+    hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "weight", undefined, 100, 3),
+    hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "body-fat", undefined, 100, 3),
+    hrStartPromise.then((hrStartIso) =>
+      fetchReconcilePaginated(accessToken, "heart-rate", `heart_rate.sample_time.physical_time >= "${hrStartIso}" AND heart_rate.sample_time.physical_time < "${endIso}"`, 1000, hrMaxPages)
+    ),
+    deletedNutPromise
   ]);
 
   const actMap = new Map<string, {
@@ -192,7 +277,6 @@ export async function runIncrementalSync(
   for (const dp of zoneMinRes.rollupDataPoints) {
     const d = getRollupDate(dp);
     if (!d) continue;
-    // Official v4: sumInFatBurnHeartZone + sumInCardioHeartZone + sumInPeakHeartZone
     const azm = (dp.activeZoneMinutes as Record<string, unknown>) || dp;
     const fatBurn = Number(azm.sumInFatBurnHeartZone || 0);
     const cardio = Number(azm.sumInCardioHeartZone || 0);
@@ -209,11 +293,13 @@ export async function runIncrementalSync(
     if (d) ensureAct(d).totalCal = Math.round(getRollupValue(dp, ["totalCalories.kcalSum", "kcalSum", "energyKcal", "value"]));
   }
 
-async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSize = 80): Promise<void> {
-  for (let i = 0; i < stmts.length; i += chunkSize) {
-    await db.batch(stmts.slice(i, i + chunkSize));
+  async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSize = 80): Promise<void> {
+    for (let i = 0; i < stmts.length; i += chunkSize) {
+      await db.batch(stmts.slice(i, i + chunkSize));
+    }
   }
-}
+
+  const allWriteStmts: D1PreparedStatement[] = [];
 
   const actStmt = env.DB.prepare(
     `INSERT INTO daily_activity (date, steps, distance_km, active_minutes, active_zone_minutes, active_burn_kcal, total_calories_kcal, updated_at)
@@ -227,82 +313,23 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
        total_calories_kcal=CASE WHEN excluded.total_calories_kcal > 0 THEN excluded.total_calories_kcal ELSE daily_activity.total_calories_kcal END,
        updated_at=excluded.updated_at`
   );
-  const actBatch = Array.from(actMap.entries()).map(([date, v]) =>
-    actStmt.bind(date, v.steps, v.distanceKm, v.activeMin, v.zoneMin, v.activeBurn, v.totalCal, nowIso)
-  );
-  if (actBatch.length > 0) {
-    await flushBatch(env.DB, actBatch);
-    rowsUpserted += actBatch.length;
+  for (const [date, v] of actMap.entries()) {
+    allWriteStmts.push(actStmt.bind(date, v.steps, v.distanceKm, v.activeMin, v.zoneMin, v.activeBurn, v.totalCal, nowIso));
+    rowsUpserted += 1;
   }
-
-  // 2) Reconcile sleep, workouts, nutrition, hydration, vitals, heart-rate
-  // Incremental HR watermark: only fetch from latest stored sample minus 15m overlap (unless backfill)
-  const sleepMaxPages = Math.min(16, Math.max(2, Math.ceil((lookbackDays * 2.2) / 25)));
-  const exMaxPages = Math.min(16, Math.max(2, Math.ceil((lookbackDays * 2.5) / 25)));
-  const logMaxPages = Math.min(12, Math.max(1, Math.ceil(lookbackDays / 10)));
-  const vitalsMaxPages = Math.min(4, Math.max(1, Math.ceil(lookbackDays / 90)));
-  let hrStartIso = `${shiftDateYmd(istToday, -Math.max(1, triggerType === "backfill" ? Math.min(7, lookbackDays) : 1) + 1)}T00:00:00.000Z`;
-  if (triggerType !== "backfill") {
-    try {
-      const latestHr = await env.DB.prepare("SELECT MAX(ts) AS max_ts FROM heart_rate_samples").first<{ max_ts: string | null }>();
-      if (latestHr?.max_ts) {
-        const wmMs = Date.parse(latestHr.max_ts) - 15 * 60_000;
-        const floorMs = Date.now() - 36 * 3600_000;
-        if (!Number.isNaN(wmMs)) {
-          hrStartIso = new Date(Math.max(wmMs, floorMs)).toISOString();
-        }
-      }
-    } catch {
-      // Table may not exist on very first run; fallback window applies.
-    }
-  }
-
-  const stopBeforeStartDate = (dp: Record<string, unknown>, nestedKey: string): boolean => {
-    const obj = (dp[nestedKey] as Record<string, unknown>) || dp;
-    const interval = (obj.interval as Record<string, unknown>) || {};
-    const st = (obj.sampleTime as Record<string, unknown>) || {};
-    const rawTime = String(interval.startTime || interval.endTime || st.physicalTime || dp.updateTime || "");
-    if (!rawTime) return false;
-    const d = isoToIstDate(rawTime);
-    return d < startDate;
-  };
-
-  const hotOnly = triggerType !== "backfill" && lookbackDays <= 2;
-  const emptyListRes = {
-    dataPoints: [] as Array<Record<string, unknown>>,
-    truncated: false,
-    error: undefined as undefined | { endpoint: string; status: number }
-  };
-
-  const [sleepRes, exerciseRes, nutRes, hydRes, rhrRes, hrvRes, spo2Res, respRes, vo2Res, tempRes, wtRes, bfRes, hrRes] =
-    await Promise.all([
-      hotOnly
-        ? Promise.resolve(emptyListRes)
-        : fetchReconcilePaginated(accessToken, "sleep", `sleep.interval.end_time >= "${startIso}" AND sleep.interval.end_time < "${endIso}"`, 25, sleepMaxPages),
-      fetchReconcilePaginated(accessToken, "exercise", `exercise.interval.civil_start_time >= "${startDate}" AND exercise.interval.civil_start_time < "${endDateExclusive}"`, 25, exMaxPages),
-      fetchReconcilePaginated(accessToken, "nutrition-log", undefined, 100, logMaxPages, (dp) => stopBeforeStartDate(dp, "nutritionLog")),
-      fetchReconcilePaginated(accessToken, "hydration-log", undefined, 100, logMaxPages, (dp) => stopBeforeStartDate(dp, "hydrationLog")),
-      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-resting-heart-rate", undefined, 100, vitalsMaxPages),
-      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-heart-rate-variability", undefined, 100, vitalsMaxPages),
-      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-oxygen-saturation", undefined, 100, vitalsMaxPages),
-      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-respiratory-rate", undefined, 100, vitalsMaxPages),
-      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-vo2-max", undefined, 100, vitalsMaxPages),
-      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "daily-sleep-temperature-derivations", undefined, 100, vitalsMaxPages),
-      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "weight", undefined, 100, 3),
-      hotOnly ? Promise.resolve(emptyListRes) : fetchReconcilePaginated(accessToken, "body-fat", undefined, 100, 3),
-      fetchReconcilePaginated(accessToken, "heart-rate", `heart_rate.sample_time.physical_time >= "${hrStartIso}" AND heart_rate.sample_time.physical_time < "${endIso}"`, 1000, triggerType === "backfill" ? 6 : 3)
-    ]);
 
   // Persist 1-min intraday HR samples for V Profile & Workout Detail graphs (D1 has 5 GB headroom)
   if (hrRes.dataPoints.length > 0) {
-    await env.DB.prepare(
-      `CREATE TABLE IF NOT EXISTS heart_rate_samples (
-        date TEXT NOT NULL,
-        ts TEXT NOT NULL,
-        bpm INTEGER NOT NULL,
-        PRIMARY KEY (date, ts)
-      )`
-    ).run();
+    if (!hrTableExists) {
+      await env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS heart_rate_samples (
+          date TEXT NOT NULL,
+          ts TEXT NOT NULL,
+          bpm INTEGER NOT NULL,
+          PRIMARY KEY (date, ts)
+        )`
+      ).run();
+    }
     const bucketMap = new Map<string, { date: string; ts: string; sum: number; cnt: number }>();
     for (const dp of hrRes.dataPoints) {
       const hr = (dp.heartRate as Record<string, unknown>) || dp;
@@ -419,7 +446,7 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
     ));
   }
   if (sleepBatch.length > 0) {
-    await flushBatch(env.DB, sleepBatch);
+    allWriteStmts.push(...sleepBatch);
     rowsUpserted += sleepBatch.length;
   }
 
@@ -455,7 +482,7 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
     ));
   }
   if (workoutBatch.length > 0) {
-    await flushBatch(env.DB, workoutBatch);
+    allWriteStmts.push(...workoutBatch);
     rowsUpserted += workoutBatch.length;
   }
 
@@ -471,13 +498,6 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
        fiber_g=CASE WHEN excluded.fiber_g > 0 THEN excluded.fiber_g ELSE nutrition_logs.fiber_g END,
        updated_at=excluded.updated_at`
   );
-  const deletedNutIds = new Set<string>();
-  try {
-    const delRows = await env.DB.prepare("SELECT id FROM deleted_logs WHERE kind = 'nutrition'").all<{ id: string }>();
-    for (const r of delRows.results || []) deletedNutIds.add(r.id);
-  } catch {
-    // Table is created lazily on first delete.
-  }
 
   const nutBatch: D1PreparedStatement[] = [];
   const nutDedupeStmt = env.DB.prepare(
@@ -515,7 +535,7 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
     nutBatch.push(nutStmt.bind(id, date, startTime, endTime, String(nl.mealType || "SNACK"), mealName, kcal, protein, carbs, fat, fiber, nowIso));
   }
   if (nutBatch.length > 0) {
-    await flushBatch(env.DB, nutBatch);
+    allWriteStmts.push(...nutBatch);
     rowsUpserted += Math.floor(nutBatch.length / 2);
   }
 
@@ -554,8 +574,11 @@ async function flushBatch(db: D1Database, stmts: D1PreparedStatement[], chunkSiz
     hydBatch.push(hydStmt.bind(id, date, startTime, endTime, ml, nowIso));
   }
   if (hydBatch.length > 0) {
-    await flushBatch(env.DB, hydBatch);
+    allWriteStmts.push(...hydBatch);
     rowsUpserted += Math.floor(hydBatch.length / 2);
+  }
+  if (allWriteStmts.length > 0) {
+    await flushBatch(env.DB, allWriteStmts);
   }
 
   // Daily vitals merge map (robust date & value extraction for v4)
