@@ -131,11 +131,54 @@ button:active {
 }
 
 @keyframes iosMsgIn {
-  from { opacity: 0; transform: translate3d(0, 6px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.988); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 .ios-msg {
-  animation: iosMsgIn 0.22s var(--ios-ease) both;
+  animation: iosMsgIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes coachPopIn {
+  from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.96); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.coach-pop {
+  animation: coachPopIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: bottom left;
+}
+.coach-drawer {
+  animation: coachPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top left;
+}
+
+@keyframes coachDotBounce {
+  0%, 60%, 100% { transform: translate3d(0, 0, 0); opacity: 0.4; }
+  30% { transform: translate3d(0, -3.5px, 0); opacity: 1; }
+}
+.coach-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: coachDotBounce 1.15s ease-in-out infinite;
+}
+.coach-dot:nth-child(2) { animation-delay: 0.14s; }
+.coach-dot:nth-child(3) { animation-delay: 0.28s; }
+
+@keyframes coachSparkBreath {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.12); opacity: 1; }
+}
+.coach-spark-breath {
+  animation: coachSparkBreath 1.8s ease-in-out infinite;
+}
+
+@keyframes coachFabIn {
+  from { opacity: 0; transform: translate3d(-50%, 8px, 0) scale(0.9); }
+  to { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
+}
+.coach-scroll-fab {
+  animation: coachFabIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Solid Rising-Fill 3D Icon Orbs */

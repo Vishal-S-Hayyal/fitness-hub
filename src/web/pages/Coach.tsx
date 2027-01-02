@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   Check,
+  ChevronDown,
   ChevronUp,
   Copy,
   MessageSquare,
@@ -359,6 +360,7 @@ export default function CoachPage({
   const [listening, setListening] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 
   // Synchronous concurrency lock + stale-response race protection
   const sendLockRef = useRef(false);
@@ -379,6 +381,22 @@ export default function CoachPage({
     activeConvRef.current = conversationId;
     try { localStorage.setItem(CONV_STORAGE_KEY, conversationId); } catch {}
   }, [conversationId]);
+
+  const getDistanceFromBottom = () => {
+    const doc = document.documentElement;
+    return Math.max(0, doc.scrollHeight - (window.scrollY + window.innerHeight));
+  };
+
+  const isNearBottom = () => getDistanceFromBottom() < 220;
+
+  useEffect(() => {
+    const onScroll = () => {
+      setShowJumpToLatest(getDistanceFromBottom() > 260);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [messages.length, conversationId]);
 
   const scrollToBottom = (instant = false) => {
     window.requestAnimationFrame(() => {
@@ -403,8 +421,9 @@ export default function CoachPage({
     }
   };
 
-  const loadConversation = async (convId: string, instant = false) => {
+  const loadConversation = async (convId: string, scrollMode: boolean | "ifNear" = false) => {
     const seq = ++loadSeqRef.current;
+    const wasNearBottom = isNearBottom();
     try {
       const res = await apiFetch<{
         conversationId: string;
@@ -426,7 +445,20 @@ export default function CoachPage({
       const lastAssistant = [...remote].reverse().find((m) => m.role === "assistant" && m.model_used);
       if (lastAssistant?.model_used) setLastModelUsed(lastAssistant.model_used);
 
-      window.setTimeout(() => scrollToBottom(instant), 40);
+      // Only scroll when user opened a chat (if content fits) or is already near the bottom.
+      // Never yank the user out of reading earlier messages during a background update.
+      if (scrollMode === true) {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            if (remote.length > 0 && document.documentElement.scrollHeight > window.innerHeight + 60) {
+              endRef.current?.scrollIntoView({ behavior: "instant", block: "end" });
+            }
+            setShowJumpToLatest(getDistanceFromBottom() > 260);
+          });
+        });
+      } else if (scrollMode === "ifNear" && wasNearBottom) {
+        scrollToBottom(false);
+      }
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
       setError(e instanceof Error ? e.message : "Failed to load conversation");
@@ -448,10 +480,10 @@ export default function CoachPage({
         if (state.status === "completed") {
           if (state.modelUsed) setLastModelUsed(state.modelUsed);
           if (state.actions?.length) onLogged();
-          await loadConversation(convSnapshot, false);
+          await loadConversation(convSnapshot, "ifNear");
           void refreshConversations();
         } else if (state.status === "failed" || state.status === "interrupted") {
-          await loadConversation(convSnapshot, false);
+          await loadConversation(convSnapshot, "ifNear");
         } else {
           // Keep polling while generating
           setActiveRequests((prev) =>
@@ -705,7 +737,7 @@ export default function CoachPage({
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
         if (view.modelUsed) setLastModelUsed(view.modelUsed);
         if (view.actions?.length) onLogged();
-        await loadConversation(convId, false);
+        await loadConversation(convId, "ifNear");
       }
       void refreshConversations();
     } catch (err) {
@@ -716,7 +748,7 @@ export default function CoachPage({
           setMessages((prev) => prev.filter((m) => m.id !== tempId));
           if (existing.modelUsed) setLastModelUsed(existing.modelUsed);
           if (existing.actions?.length) onLogged();
-          await loadConversation(convId, false);
+          await loadConversation(convId, "ifNear");
         }
         return;
       } catch {
@@ -756,11 +788,11 @@ export default function CoachPage({
       if (activeConvRef.current === convId) {
         if (view.modelUsed) setLastModelUsed(view.modelUsed);
         if (view.actions?.length) onLogged();
-        await loadConversation(convId, false);
+        await loadConversation(convId, "ifNear");
       }
     } catch {
       if (activeConvRef.current === convId) {
-        await loadConversation(convId, false);
+        await loadConversation(convId, "ifNear");
       }
     } finally {
       sendLockRef.current = false;
@@ -797,16 +829,28 @@ export default function CoachPage({
   });
 
   return (
-    <div className="min-h-[calc(100vh-140px)] flex flex-col pb-40">
+    <div className="min-h-[calc(100vh-140px)] flex flex-col pb-40 ios-page">
+      {/* Click-away backdrop for open popovers */}
+      {(drawerOpen || modelOpen) && (
+        <div
+          className="fixed inset-0 z-10 bg-black/10"
+          onClick={() => {
+            setDrawerOpen(false);
+            setModelOpen(false);
+          }}
+        />
+      )}
+
       {/* Minimal Gemini-style top bar: Chats drawer + New chat */}
-      <div className="flex items-center justify-between gap-2 pb-2 relative">
+      <div className="flex items-center justify-between gap-2 pb-2 relative z-30">
         <button
           type="button"
           onClick={() => {
             setDrawerOpen((v) => !v);
+            setModelOpen(false);
             void refreshConversations();
           }}
-          className="h-8 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer border bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]"
+          className="h-8 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer border bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)] transition-colors"
         >
           <MessageSquare className="w-3.5 h-3.5" />
           <span>Chats</span>
@@ -820,7 +864,7 @@ export default function CoachPage({
         <button
           type="button"
           onClick={() => void handleNewChat()}
-          className="h-8 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer border bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]"
+          className="h-8 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer border bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)] transition-colors"
         >
           <SquarePen className="w-3.5 h-3.5" />
           New chat
@@ -828,8 +872,8 @@ export default function CoachPage({
 
         {drawerOpen && (
           <div
-            className="absolute top-10 left-0 right-0 max-h-[60vh] overflow-y-auto rounded-2xl border border-[var(--border)] shadow-2xl p-2 z-40 space-y-1"
-            style={{ background: "var(--card)" }}
+            className="coach-drawer absolute top-10 left-0 right-0 max-h-[60vh] overflow-y-auto rounded-2xl border border-[var(--border)] shadow-2xl p-2 z-40 space-y-1 backdrop-blur-xl"
+            style={{ background: "color-mix(in srgb, var(--card) 96%, transparent)" }}
           >
             <div className="flex items-center justify-between px-2 py-1 text-[11px] text-[var(--muted)] border-b border-[var(--border)]/60 mb-1">
               <span>
@@ -852,7 +896,7 @@ export default function CoachPage({
                 return (
                   <div
                     key={c.id}
-                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl"
+                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl transition-colors"
                     style={{ background: active ? "var(--teal-soft)" : "transparent" }}
                   >
                     <button
@@ -874,7 +918,7 @@ export default function CoachPage({
                       type="button"
                       onClick={() => void handleClearConversation(c.id)}
                       onBlur={() => setConfirmClearConv(null)}
-                      className={`h-7 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 border-0 cursor-pointer shrink-0 ${
+                      className={`h-7 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 border-0 cursor-pointer shrink-0 transition-colors ${
                         confirmClearConv === c.id
                           ? "bg-[var(--rose)] text-white"
                           : "bg-transparent text-[var(--muted)] hover:text-[var(--rose)]"
@@ -894,9 +938,9 @@ export default function CoachPage({
 
       {/* Empty Welcome Screen */}
       {messages.length === 0 && !hasGenerating && (
-        <div className="flex-1 flex flex-col items-center justify-center text-center py-16 space-y-2">
+        <div className="flex-1 flex flex-col items-center justify-center text-center py-16 space-y-2 ios-msg">
           <div
-            className="w-12 h-12 rounded-2xl inline-flex items-center justify-center mb-1"
+            className="w-12 h-12 rounded-2xl inline-flex items-center justify-center mb-1 coach-spark-breath"
             style={{ background: "linear-gradient(135deg, rgba(59,130,246,0.22), rgba(45,212,191,0.22))" }}
           >
             <Sparkles className="w-6 h-6 text-[#60a5fa]" />
@@ -915,9 +959,9 @@ export default function CoachPage({
             const errMsg = m.errorText || serverReq?.error?.message;
 
             return (
-              <div key={`${m.id}-${m.request_id || ""}`} className="flex flex-col items-end gap-1.5">
+              <div key={`${m.id}-${m.request_id || ""}`} className="flex flex-col items-end gap-1.5 ios-msg">
                 <div
-                  className={`max-w-[84%] rounded-[22px] rounded-br-md px-4 py-2.5 text-[var(--text)] text-[15.5px] leading-snug ${
+                  className={`max-w-[84%] rounded-[22px] rounded-br-md px-4 py-2.5 text-[var(--text)] text-[15.5px] leading-snug transition-colors ${
                     isFailed ? "bg-[var(--surface-2)] border border-[var(--rose)]/60" : "bg-[var(--surface-2)]"
                   }`}
                 >
@@ -967,7 +1011,7 @@ export default function CoachPage({
 
           const actions = parseActions(m.draft_json);
           return (
-            <div key={m.id} className="space-y-2.5">
+            <div key={m.id} className="space-y-2.5 ios-msg">
               <div className="flex items-start gap-2.5">
                 <span className="mt-1 w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-[#3b82f6]/15 text-[#60a5fa]">
                   <Sparkles className="w-3.5 h-3.5" />
@@ -998,7 +1042,7 @@ export default function CoachPage({
                     <button
                       type="button"
                       onClick={() => void copyReply(m)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-transparent hover:bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)] border-0 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-transparent hover:bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)] border-0 cursor-pointer transition-colors"
                     >
                       {copiedId === m.id ? <Check className="w-3 h-3 text-[var(--teal)]" /> : <Copy className="w-3 h-3" />}
                       {copiedId === m.id ? "Copied" : "Copy"}
@@ -1014,21 +1058,44 @@ export default function CoachPage({
         })}
 
         {hasGenerating && (
-          <div className="flex items-center gap-2.5 text-[var(--muted)] animate-pulse">
-            <span className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-[#3b82f6]/15 text-[#60a5fa]">
+          <div className="flex items-center gap-2.5 text-[var(--muted)] ios-msg">
+            <span className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-[#3b82f6]/15 text-[#60a5fa] coach-spark-breath">
               <Sparkles className="w-3.5 h-3.5" />
             </span>
-            <span className="text-[14.5px]">Thinking…</span>
+            <div className="inline-flex items-center gap-1 text-[#60a5fa] py-1">
+              <span className="coach-dot" />
+              <span className="coach-dot" />
+              <span className="coach-dot" />
+            </div>
           </div>
         )}
 
         {error && (
-          <div className="rounded-2xl border border-[var(--rose)]/40 bg-[var(--card)] px-3.5 py-2.5 text-[13px] text-[var(--rose)]">
+          <div className="rounded-2xl border border-[var(--rose)]/40 bg-[var(--card)] px-3.5 py-2.5 text-[13px] text-[var(--rose)] ios-msg">
             {error}
           </div>
         )}
         <div ref={endRef} />
       </div>
+
+      {/* Floating Jump-to-Latest pill (only visible when user scrolled up) */}
+      {showJumpToLatest && messages.length > 0 && (
+        <button
+          type="button"
+          onClick={() => scrollToBottom(false)}
+          className="coach-scroll-fab fixed left-1/2 w-9 h-9 rounded-full border border-[var(--border)] shadow-lg inline-flex items-center justify-center cursor-pointer z-20 text-[var(--text)] backdrop-blur-xl"
+          style={{
+            bottom: keyboardOpen
+              ? "calc(126px + env(safe-area-inset-bottom, 0px))"
+              : "calc(198px + env(safe-area-inset-bottom, 0px))",
+            background: "color-mix(in srgb, var(--card) 92%, transparent)",
+            transition: "bottom 0.26s cubic-bezier(0.22, 1, 0.36, 1)"
+          }}
+          aria-label="Scroll to latest message"
+        >
+          <ChevronDown className="w-4.5 h-4.5" />
+        </button>
+      )}
 
       {/* Gemini-Style Floating Composer */}
       <div
@@ -1037,16 +1104,18 @@ export default function CoachPage({
           bottom: keyboardOpen
             ? "calc(6px + env(safe-area-inset-bottom, 0px))"
             : "calc(76px + env(safe-area-inset-bottom, 0px))",
-          background: "linear-gradient(180deg, transparent 0%, var(--bg) 32%)"
+          background: "linear-gradient(180deg, transparent 0%, var(--bg) 34%)",
+          transition: "bottom 0.26s cubic-bezier(0.22, 1, 0.36, 1)"
         }}
       >
         <div
-          className={`rounded-[26px] bg-[var(--card)] border px-3.5 pt-3 pb-2.5 shadow-xl space-y-2 ${
+          className={`rounded-[26px] border px-3.5 pt-3 pb-2.5 shadow-xl space-y-2 backdrop-blur-xl transition-all duration-200 ${
             listening ? "border-[var(--rose)] ring-2 ring-[var(--rose)]/20" : "border-[var(--border)]"
           }`}
+          style={{ background: "color-mix(in srgb, var(--card) 94%, transparent)" }}
         >
           {img && (
-            <div className="relative inline-block">
+            <div className="relative inline-block ios-msg">
               <img src={img.dataUrl} alt={img.name} className="w-14 h-14 object-cover rounded-xl border border-[var(--border)]" />
               <button
                 type="button"
@@ -1079,7 +1148,7 @@ export default function CoachPage({
                 ? `Recording ${Math.floor(recSeconds / 60)}:${String(recSeconds % 60).padStart(2, "0")}…`
                 : "Ask Gemini…"
             }
-            className="w-full resize-none bg-transparent text-[15.5px] leading-snug text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none overflow-y-auto"
+            className="w-full resize-none bg-transparent text-[15.5px] leading-snug text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none overflow-y-auto transition-[height] duration-150"
             style={{ minHeight: 26, maxHeight: 160 }}
           />
 
@@ -1090,7 +1159,7 @@ export default function CoachPage({
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => fileRef.current?.click()}
-                className="w-9 h-9 rounded-full bg-transparent hover:bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)] inline-flex items-center justify-center cursor-pointer border-0"
+                className="w-9 h-9 rounded-full bg-transparent hover:bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)] inline-flex items-center justify-center cursor-pointer border-0 transition-colors"
                 aria-label="Attach photo"
               >
                 <Plus className="w-5 h-5" />
@@ -1100,11 +1169,14 @@ export default function CoachPage({
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setModelOpen((v) => !v)}
-                  className="h-8 px-2.5 rounded-full bg-[var(--surface-2)]/80 hover:bg-[var(--surface-2)] text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer border border-[var(--border)] text-[var(--text)]"
+                  onClick={() => {
+                    setModelOpen((v) => !v);
+                    setDrawerOpen(false);
+                  }}
+                  className="h-8 px-2.5 rounded-full bg-[var(--surface-2)]/80 hover:bg-[var(--surface-2)] text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer border border-[var(--border)] text-[var(--text)] transition-colors"
                 >
                   <span>{curModel.label}</span>
-                  <ChevronUp className={`w-3.5 h-3.5 text-[var(--muted)] transition-transform ${modelOpen ? "" : "rotate-180"}`} />
+                  <ChevronUp className={`w-3.5 h-3.5 text-[var(--muted)] transition-transform duration-200 ${modelOpen ? "" : "rotate-180"}`} />
                 </button>
                 {lastModelUsed && (
                   <span className="text-[10px] text-[var(--muted)] tabular truncate max-w-[78px]">
@@ -1113,8 +1185,8 @@ export default function CoachPage({
                 )}
                 {modelOpen && (
                   <div
-                    className="absolute bottom-10 left-0 w-44 rounded-2xl border border-[var(--border)] shadow-2xl p-1.5 z-40 space-y-0.5"
-                    style={{ background: "var(--card)" }}
+                    className="coach-pop absolute bottom-10 left-0 w-44 rounded-2xl border border-[var(--border)] shadow-2xl p-1.5 z-40 space-y-0.5 backdrop-blur-xl"
+                    style={{ background: "color-mix(in srgb, var(--card) 96%, transparent)" }}
                   >
                     {MODELS.map((opt) => {
                       const active = opt.id === selectedModel;
@@ -1128,7 +1200,7 @@ export default function CoachPage({
                             try { localStorage.setItem("fh_coach_model", opt.id); } catch {}
                             setModelOpen(false);
                           }}
-                          className="w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 cursor-pointer border-0"
+                          className="w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between gap-2 cursor-pointer border-0 transition-colors"
                           style={{
                             background: active ? "var(--teal-soft)" : "transparent",
                             color: active ? "var(--teal)" : "var(--text)"
@@ -1153,7 +1225,7 @@ export default function CoachPage({
                 disabled={transcribing}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={toggleMic}
-                className={`h-9 rounded-full inline-flex items-center justify-center gap-1.5 cursor-pointer border-0 transition-all disabled:opacity-50 ${
+                className={`h-9 rounded-full inline-flex items-center justify-center gap-1.5 cursor-pointer border-0 transition-all duration-200 disabled:opacity-50 ${
                   listening
                     ? "px-3 bg-[var(--rose)] text-white animate-pulse text-[12px] font-bold tabular"
                     : transcribing
@@ -1168,7 +1240,11 @@ export default function CoachPage({
                 type="button"
                 onClick={() => void send()}
                 disabled={hasGenerating || (!input.trim() && !img)}
-                className="w-9 h-9 rounded-full bg-[#3b82f6] text-white inline-flex items-center justify-center cursor-pointer border-0 disabled:opacity-35 transition-opacity"
+                className={`w-9 h-9 rounded-full bg-[#3b82f6] text-white inline-flex items-center justify-center cursor-pointer border-0 transition-all duration-200 ${
+                  hasGenerating || (!input.trim() && !img)
+                    ? "opacity-35 scale-95"
+                    : "opacity-100 scale-100 shadow-md shadow-blue-500/25"
+                }`}
                 aria-label="Send"
               >
                 <ArrowUp className="w-4.5 h-4.5 stroke-[2.5]" />
