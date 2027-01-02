@@ -1,10 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronUp, Mic, MicOff, Plus, Sparkles, SquarePen, X } from "lucide-react";
+import { ArrowUp, Check, ChevronUp, Mic, MicOff, Plus, RotateCcw, Sparkles, SquarePen, X } from "lucide-react";
 import { apiFetch } from "../lib/api";
 
 interface ChatActionBadge {
   kind: "added_meal" | "updated_meal" | "deleted_meal" | "added_water" | "error";
   label: string;
+}
+
+interface PendingImg {
+  base64: string;
+  mimeType: string;
+  name: string;
+  dataUrl: string;
 }
 
 interface ChatMsg {
@@ -13,6 +20,10 @@ interface ChatMsg {
   content: string;
   has_image?: number;
   draft_json?: string | null;
+  failed?: boolean;
+  errorText?: string;
+  retryImg?: PendingImg | null;
+  retryModel?: string;
 }
 
 function parseActions(draftJson?: string | null): ChatActionBadge[] {
@@ -252,7 +263,7 @@ export default function CoachPage({
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [img, setImg] = useState<{ base64: string; mimeType: string; name: string; dataUrl: string } | null>(null);
+  const [img, setImg] = useState<PendingImg | null>(null);
   const [selectedModel, setSelectedModel] = useState<string>(() => {
     try { return localStorage.getItem("fh_coach_model") || ""; } catch { return ""; }
   });
@@ -281,7 +292,11 @@ export default function CoachPage({
   const load = (instant = false) => {
     apiFetch<{ messages: ChatMsg[] }>("/api/coach/messages")
       .then((res) => {
-        setMessages(res.messages || []);
+        const remote = res.messages || [];
+        setMessages((prev) => {
+          const failedLocal = prev.filter((m) => m.failed);
+          return failedLocal.length ? [...remote, ...failedLocal] : remote;
+        });
         window.setTimeout(() => scrollToBottom(instant), 40);
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load messages"));
@@ -426,18 +441,28 @@ export default function CoachPage({
     }
   };
 
-  const send = async () => {
-    const text = input.trim();
-    if ((!text && !img) || sending) return;
+  const send = async (retryMsg?: ChatMsg) => {
+    if (sending) return;
+    const isRetry = Boolean(retryMsg);
+    const text = isRetry ? retryMsg!.content : input.trim();
+    const currentImg = isRetry ? retryMsg!.retryImg ?? null : img;
+    const modelToUse = isRetry ? retryMsg!.retryModel : (selectedModel || undefined);
+    if (!text && !currentImg) return;
     const prompt = text || "Analyze this photo.";
-    const currentImg = img;
-    const tempId = -Date.now();
-    setInput("");
-    setImg(null);
+    const tempId = isRetry ? retryMsg!.id : -Date.now();
+
+    if (!isRetry) {
+      setInput("");
+      setImg(null);
+    }
     setError(null);
     setSending(true);
     setModelOpen(false);
-    setMessages((prev) => [...prev, { id: tempId, role: "user", content: prompt, has_image: currentImg ? 1 : 0 }]);
+    setMessages((prev) =>
+      isRetry
+        ? prev.map((m) => (m.id === tempId ? { ...m, failed: false, errorText: undefined } : m))
+        : [...prev, { id: tempId, role: "user", content: prompt, has_image: currentImg ? 1 : 0, retryImg: currentImg, retryModel: modelToUse }]
+    );
     window.setTimeout(() => scrollToBottom(false), 30);
 
     try {
@@ -451,18 +476,37 @@ export default function CoachPage({
           message: prompt,
           imageBase64: currentImg?.base64,
           imageMimeType: currentImg?.mimeType,
-          model: selectedModel || undefined
+          model: modelToUse
         })
       });
       if (out.modelUsed) setLastModelUsed(out.modelUsed);
       if (out.actions?.length) onLogged();
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
       load(false);
     } catch (err) {
-      setMessages((prev) => prev.filter((m) => m.id !== tempId));
-      setError(err instanceof Error ? err.message : "Could not reach Gemini");
+      const msg = err instanceof Error ? err.message : "Failed to fetch";
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === tempId
+            ? { ...m, failed: true, errorText: msg, retryImg: currentImg, retryModel: modelToUse }
+            : m
+        )
+      );
+      window.setTimeout(() => scrollToBottom(false), 30);
     } finally {
       setSending(false);
     }
+  };
+
+  const editFailedMessage = (m: ChatMsg) => {
+    setInput(m.content);
+    if (m.retryImg) setImg(m.retryImg);
+    setMessages((prev) => prev.filter((x) => x.id !== m.id));
+    window.setTimeout(() => textareaRef.current?.focus(), 40);
+  };
+
+  const dismissFailedMessage = (id: number) => {
+    setMessages((prev) => prev.filter((x) => x.id !== id));
   };
 
   const curModel = MODELS.find((x) => x.id === selectedModel) || MODELS[0];
@@ -505,10 +549,47 @@ export default function CoachPage({
         {messages.map((m) => {
           if (m.role === "user") {
             return (
-              <div key={m.id} className="flex justify-end">
-                <div className="max-w-[84%] rounded-[22px] rounded-br-md px-4 py-2.5 bg-[var(--surface-2)] text-[var(--text)] text-[15.5px] leading-snug">
+              <div key={m.id} className="flex flex-col items-end gap-1.5">
+                <div
+                  className={`max-w-[84%] rounded-[22px] rounded-br-md px-4 py-2.5 text-[var(--text)] text-[15.5px] leading-snug ${
+                    m.failed
+                      ? "bg-[var(--surface-2)] border border-[var(--rose)]/60"
+                      : "bg-[var(--surface-2)]"
+                  }`}
+                >
                   {m.content}
                 </div>
+                {m.failed && (
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 max-w-[88%] pr-1">
+                    <span className="text-[11.5px] text-[var(--rose)] truncate max-w-[180px]">
+                      {m.errorText || "Failed to send"}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => void send(m)}
+                      className="h-6 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer border border-[var(--rose)]/40 bg-[var(--rose)]/12 text-[var(--rose)] hover:bg-[var(--rose)]/20 disabled:opacity-40"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => editFailedMessage(m)}
+                      className="h-6 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center cursor-pointer border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => dismissFailedMessage(m.id)}
+                      className="w-6 h-6 rounded-full inline-flex items-center justify-center cursor-pointer border-0 bg-transparent text-[var(--muted)] hover:text-[var(--text)]"
+                      aria-label="Dismiss failed message"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             );
           }
