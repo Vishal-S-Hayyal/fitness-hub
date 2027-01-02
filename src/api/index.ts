@@ -656,9 +656,25 @@ app.post("/api/coach/chat", async (c) => {
     message: z.string().min(1).max(2000),
     imageBase64: z.string().max(4_000_000).optional(),
     imageMimeType: z.string().optional(),
-    model: z.string().max(80).optional()
+    model: z.string().max(80).optional(),
+    clientMessageId: z.string().min(6).max(120).optional()
   }).safeParse(await c.req.json());
   if (!body.success) return c.json({ error: body.error.flatten() }, 400);
+
+  const reqKey = body.data.clientMessageId ? `coach_req:${body.data.clientMessageId}` : null;
+  if (reqKey) {
+    try {
+      const existing = await c.env.KV.get(reqKey);
+      if (existing === "pending") {
+        return c.json({ status: "pending", error: "Still replying to your previous message — hang tight a few seconds." }, 409);
+      }
+      if (existing) {
+        return c.json(JSON.parse(existing));
+      }
+    } catch {
+      // KV unavailable; fall through to D1 guard below
+    }
+  }
 
   // Guard against overlapping prompts that scramble user/assistant sequence
   const latest = await c.env.DB.prepare(
@@ -667,11 +683,29 @@ app.post("/api/coach/chat", async (c) => {
   if (latest && latest.role === "user") {
     const ageMs = Date.now() - Date.parse(latest.created_at);
     if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 25_000) {
-      return c.json({ error: "Still replying to your previous message — hang tight a few seconds." }, 409);
+      return c.json({ status: "pending", error: "Still replying to your previous message — hang tight a few seconds." }, 409);
     }
   }
 
-  const job = askCoach(c.env, body.data.message, body.data.imageBase64, body.data.imageMimeType, body.data.model);
+  if (reqKey) {
+    await c.env.KV.put(reqKey, "pending", { expirationTtl: 120 }).catch(() => {});
+  }
+
+  const job = (async () => {
+    try {
+      const out = await askCoach(c.env, body.data.message, body.data.imageBase64, body.data.imageMimeType, body.data.model);
+      if (reqKey) {
+        await c.env.KV.put(reqKey, JSON.stringify(out), { expirationTtl: 600 }).catch(() => {});
+      }
+      return out;
+    } catch (err) {
+      if (reqKey) {
+        await c.env.KV.delete(reqKey).catch(() => {});
+      }
+      throw err;
+    }
+  })();
+
   // Ensure the Worker completes the Gemini call and writes the reply to D1
   // even if the user switches tabs, locks their phone, or drops the connection.
   c.executionCtx?.waitUntil(job.catch(() => {}));

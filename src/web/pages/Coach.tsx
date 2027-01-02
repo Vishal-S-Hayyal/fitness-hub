@@ -24,6 +24,7 @@ interface ChatMsg {
   errorText?: string;
   retryImg?: PendingImg | null;
   retryModel?: string;
+  clientMessageId?: string;
 }
 
 function parseActions(draftJson?: string | null): ChatActionBadge[] {
@@ -441,6 +442,38 @@ export default function CoachPage({
     }
   };
 
+  const makeClientId = () =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `cm_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+  const reconcileAfterDrop = async (tempId: number, prompt: string, prevMaxId: number): Promise<boolean> => {
+    for (let attempt = 0; attempt < 12; attempt++) {
+      try {
+        const res = await apiFetch<{ messages: ChatMsg[] }>("/api/coach/messages");
+        const remote = res.messages || [];
+        const newer = remote.filter((m) => m.id > prevMaxId);
+        const sawUser = newer.some((m) => m.role === "user" && m.content.trim() === prompt.trim());
+        if (sawUser) {
+          setMessages(remote);
+          window.setTimeout(() => scrollToBottom(false), 30);
+          const last = newer[newer.length - 1];
+          if (last && last.role === "assistant") {
+            return true;
+          }
+        } else if (attempt === 0) {
+          // Prompt didn't reach the server — let user retry immediately
+          return false;
+        }
+      } catch {
+        // Still offline — if first check fails, stop waiting and show Retry
+        if (attempt === 0) return false;
+      }
+      await new Promise((r) => window.setTimeout(r, 2500));
+    }
+    return false;
+  };
+
   const send = async (retryMsg?: ChatMsg) => {
     if (sending) return;
     const isRetry = Boolean(retryMsg);
@@ -450,6 +483,8 @@ export default function CoachPage({
     if (!text && !currentImg) return;
     const prompt = text || "Analyze this photo.";
     const tempId = isRetry ? retryMsg!.id : -Date.now();
+    const clientMessageId = isRetry && retryMsg!.clientMessageId ? retryMsg!.clientMessageId : makeClientId();
+    const prevMaxId = messages.reduce((max, m) => (m.id > max ? m.id : max), 0);
 
     if (!isRetry) {
       setInput("");
@@ -460,8 +495,8 @@ export default function CoachPage({
     setModelOpen(false);
     setMessages((prev) =>
       isRetry
-        ? prev.map((m) => (m.id === tempId ? { ...m, failed: false, errorText: undefined } : m))
-        : [...prev, { id: tempId, role: "user", content: prompt, has_image: currentImg ? 1 : 0, retryImg: currentImg, retryModel: modelToUse }]
+        ? prev.map((m) => (m.id === tempId ? { ...m, failed: false, errorText: undefined, clientMessageId } : m))
+        : [...prev, { id: tempId, role: "user", content: prompt, has_image: currentImg ? 1 : 0, retryImg: currentImg, retryModel: modelToUse, clientMessageId }]
     );
     window.setTimeout(() => scrollToBottom(false), 30);
 
@@ -476,7 +511,8 @@ export default function CoachPage({
           message: prompt,
           imageBase64: currentImg?.base64,
           imageMimeType: currentImg?.mimeType,
-          model: modelToUse
+          model: modelToUse,
+          clientMessageId
         })
       });
       if (out.modelUsed) setLastModelUsed(out.modelUsed);
@@ -484,11 +520,16 @@ export default function CoachPage({
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       load(false);
     } catch (err) {
+      const recovered = await reconcileAfterDrop(tempId, prompt, prevMaxId);
+      if (recovered) {
+        onLogged();
+        return;
+      }
       const msg = err instanceof Error ? err.message : "Failed to fetch";
       setMessages((prev) =>
         prev.map((m) =>
           m.id === tempId
-            ? { ...m, failed: true, errorText: msg, retryImg: currentImg, retryModel: modelToUse }
+            ? { ...m, failed: true, errorText: msg, retryImg: currentImg, retryModel: modelToUse, clientMessageId }
             : m
         )
       );
