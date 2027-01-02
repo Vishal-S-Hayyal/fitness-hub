@@ -22,7 +22,40 @@ import {
   safeReplaceMealLog
 } from "./health-client";
 import { runIncrementalSync } from "./sync";
-import { askCoach, readCoachMemory, transcribeAudio, type CoachDraft } from "./coach";
+import {
+  createConversation,
+  getCoachRequestState,
+  getCoachStorageStats,
+  getConversationMessages,
+  listConversations,
+  readCoachMemory,
+  resetConversation,
+  retryCoachRequest,
+  submitCoachRequest,
+  transcribeAudio
+} from "./coach";
+
+interface CoachDraft {
+  type: "logs" | "plan_update" | "delete_meals";
+  meals?: Array<{
+    mealName: string;
+    mealType: "BREAKFAST" | "LUNCH" | "DINNER" | "SNACK";
+    caloriesKcal: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+    fiberGrams: number;
+  }>;
+  hydration?: Array<{ volumeMl: number; drinkType: "water" | "chia_water" }>;
+  workouts?: Array<{ name: string; exerciseType: string; durationMin: number; notes?: string }>;
+  deleteMeals?: Array<{ id: string; mealName: string; caloriesKcal?: number }>;
+  planUpdate?: {
+    dayOfWeek: string;
+    splitFocus?: string;
+    addExercise?: { name: string; weightNote: string; status: "keep" | "add" | "stop" };
+    removeExerciseName?: string;
+  };
+}
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -621,12 +654,61 @@ app.patch("/api/rules/:id", async (c) => {
   return c.json({ saved: true });
 });
 
-// --- AI Coach Chat & 1-Tap Confirm ---
+// --- AI Coach Conversations, Durable Requests & Storage Stats ---
+app.get("/api/coach/conversations", async (c) => {
+  const [conversations, storage] = await Promise.all([
+    listConversations(c.env),
+    getCoachStorageStats(c.env)
+  ]);
+  return c.json({ conversations, storage });
+});
+
+app.post("/api/coach/conversations", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { title?: string };
+  const conversation = await createConversation(c.env, (body.title || "New chat").trim().slice(0, 80));
+  return c.json({ conversation });
+});
+
+app.get("/api/coach/conversations/:id/messages", async (c) => {
+  const id = c.req.param("id");
+  const data = await getConversationMessages(c.env, id);
+  return c.json(data);
+});
+
+app.post("/api/coach/conversations/:id/reset", async (c) => {
+  const id = c.req.param("id");
+  const out = await resetConversation(c.env, id);
+  return c.json(out);
+});
+
+app.get("/api/coach/requests/:requestId", async (c) => {
+  const requestId = c.req.param("requestId");
+  const state = await getCoachRequestState(c.env, requestId);
+  if (!state) return c.json({ error: "Request not found" }, 404);
+  return c.json(state);
+});
+
+app.post("/api/coach/requests/:requestId/retry", async (c) => {
+  const requestId = c.req.param("requestId");
+  const result = await retryCoachRequest(c.env, requestId);
+  if (!result) return c.json({ error: "Request not found" }, 404);
+  if (result.background) {
+    c.executionCtx?.waitUntil(result.background.catch(() => {}));
+    const finalView = await result.background;
+    return c.json(finalView);
+  }
+  return c.json(result.view);
+});
+
+app.get("/api/coach/storage", async (c) => {
+  const storage = await getCoachStorageStats(c.env);
+  return c.json(storage);
+});
+
 app.get("/api/coach/messages", async (c) => {
-  const rows = await c.env.DB.prepare(
-    "SELECT * FROM (SELECT * FROM chat_messages ORDER BY id DESC LIMIT 60) ORDER BY id ASC"
-  ).all();
-  return c.json({ messages: rows.results || [] });
+  const convId = c.req.query("conversationId") || "default";
+  const data = await getConversationMessages(c.env, convId);
+  return c.json(data);
 });
 
 app.get("/api/coach/memory", async (c) => {
@@ -635,9 +717,9 @@ app.get("/api/coach/memory", async (c) => {
 });
 
 app.post("/api/coach/reset", async (c) => {
-  await c.env.DB.prepare("DELETE FROM chat_messages").run();
-  await c.env.DB.prepare("DELETE FROM coach_memory").run().catch(() => {});
-  return c.json({ reset: true });
+  const body = (await c.req.json().catch(() => ({}))) as { conversationId?: string };
+  const out = await resetConversation(c.env, body.conversationId || "default");
+  return c.json(out);
 });
 
 app.post("/api/coach/transcribe", async (c) => {
@@ -653,64 +735,35 @@ app.post("/api/coach/transcribe", async (c) => {
 
 app.post("/api/coach/chat", async (c) => {
   const body = z.object({
-    message: z.string().min(1).max(2000),
+    message: z.string().min(1).max(12_000),
     imageBase64: z.string().max(4_000_000).optional(),
     imageMimeType: z.string().optional(),
     model: z.string().max(80).optional(),
+    conversationId: z.string().min(1).max(120).optional(),
+    requestId: z.string().min(6).max(120).optional(),
     clientMessageId: z.string().min(6).max(120).optional()
   }).safeParse(await c.req.json());
   if (!body.success) return c.json({ error: body.error.flatten() }, 400);
 
-  const reqKey = body.data.clientMessageId ? `coach_req:${body.data.clientMessageId}` : null;
-  if (reqKey) {
-    try {
-      const existing = await c.env.KV.get(reqKey);
-      if (existing === "pending") {
-        return c.json({ status: "pending", error: "Still replying to your previous message — hang tight a few seconds." }, 409);
-      }
-      if (existing) {
-        return c.json(JSON.parse(existing));
-      }
-    } catch {
-      // KV unavailable; fall through to D1 guard below
-    }
+  const requestId = body.data.requestId || body.data.clientMessageId || `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const { view, isDuplicate, background } = await submitCoachRequest(c.env, {
+    requestId,
+    conversationId: body.data.conversationId || "default",
+    message: body.data.message,
+    imageBase64: body.data.imageBase64,
+    imageMimeType: body.data.imageMimeType,
+    model: body.data.model
+  });
+
+  if (isDuplicate || !background) {
+    return c.json(view);
   }
 
-  // Guard against overlapping prompts that scramble user/assistant sequence
-  const latest = await c.env.DB.prepare(
-    "SELECT role, created_at FROM chat_messages ORDER BY id DESC LIMIT 1"
-  ).first<{ role: string; created_at: string }>();
-  if (latest && latest.role === "user") {
-    const ageMs = Date.now() - Date.parse(latest.created_at);
-    if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 25_000) {
-      return c.json({ status: "pending", error: "Still replying to your previous message — hang tight a few seconds." }, 409);
-    }
-  }
-
-  if (reqKey) {
-    await c.env.KV.put(reqKey, "pending", { expirationTtl: 120 }).catch(() => {});
-  }
-
-  const job = (async () => {
-    try {
-      const out = await askCoach(c.env, body.data.message, body.data.imageBase64, body.data.imageMimeType, body.data.model);
-      if (reqKey) {
-        await c.env.KV.put(reqKey, JSON.stringify(out), { expirationTtl: 600 }).catch(() => {});
-      }
-      return out;
-    } catch (err) {
-      if (reqKey) {
-        await c.env.KV.delete(reqKey).catch(() => {});
-      }
-      throw err;
-    }
-  })();
-
-  // Ensure the Worker completes the Gemini call and writes the reply to D1
-  // even if the user switches tabs, locks their phone, or drops the connection.
-  c.executionCtx?.waitUntil(job.catch(() => {}));
-  const out = await job;
-  return c.json(out);
+  // Ensure the Worker completes generation and persists the canonical result in D1
+  // even if the client disconnects, switches tabs, or locks the phone.
+  c.executionCtx?.waitUntil(background.catch(() => {}));
+  const finalView = await background;
+  return c.json(finalView);
 });
 
 app.post("/api/coach/confirm/:messageId", async (c) => {

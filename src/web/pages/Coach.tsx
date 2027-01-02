@@ -1,5 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronUp, Mic, MicOff, Plus, RotateCcw, Sparkles, SquarePen, X } from "lucide-react";
+import {
+  ArrowUp,
+  Check,
+  ChevronUp,
+  Copy,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  SquarePen,
+  Trash2,
+  X
+} from "lucide-react";
 import { apiFetch } from "../lib/api";
 
 interface ChatActionBadge {
@@ -16,15 +30,68 @@ interface PendingImg {
 
 interface ChatMsg {
   id: number;
+  conversation_id?: string | null;
+  request_id?: string | null;
   role: "user" | "assistant";
   content: string;
   has_image?: number;
   draft_json?: string | null;
+  status?: string | null;
+  model_used?: string | null;
+  created_at?: string;
+  // Client-only unsent state (when prompt never reached server)
+  localOnly?: boolean;
   failed?: boolean;
   errorText?: string;
   retryImg?: PendingImg | null;
   retryModel?: string;
-  clientMessageId?: string;
+}
+
+interface ActiveRequest {
+  requestId: string;
+  conversationId: string;
+  status: "accepted" | "generating" | "completed" | "failed" | "interrupted";
+  modelRequested?: string | null;
+  modelUsed?: string | null;
+  userMessageId?: number | null;
+  assistantMessageId?: number | null;
+  error?: { code: string; message: string } | null;
+}
+
+interface CoachRequestView {
+  requestId: string;
+  conversationId: string;
+  status: "accepted" | "generating" | "completed" | "failed" | "interrupted";
+  modelRequested: string | null;
+  modelUsed: string | null;
+  userMessage: ChatMsg | null;
+  assistantMessage: ChatMsg | null;
+  actions: ChatActionBadge[];
+  error: { code: string; message: string } | null;
+}
+
+interface ConversationSummary {
+  id: string;
+  title: string;
+  status: string;
+  message_count: number;
+  storage_bytes: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface StorageStats {
+  conversations: number;
+  messages: number;
+  contentBytes: number;
+  metaBytes: number;
+  totalBytes: number;
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function parseActions(draftJson?: string | null): ChatActionBadge[] {
@@ -35,6 +102,13 @@ function parseActions(draftJson?: string | null): ChatActionBadge[] {
   } catch {
     return [];
   }
+}
+
+function makeRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `req_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
 }
 
 function renderInline(text: string): React.ReactNode[] {
@@ -251,6 +325,8 @@ const MODELS = [
   { id: "gemini-3.5-flash-lite", label: "3.5 Lite", desc: "Fastest" }
 ];
 
+const CONV_STORAGE_KEY = "fh_coach_conv_id";
+
 export default function CoachPage({
   onLogged,
   keyboardOpen = false,
@@ -260,7 +336,15 @@ export default function CoachPage({
   keyboardOpen?: boolean;
   onTypingChange?: (open: boolean) => void;
 }) {
+  const [conversationId, setConversationId] = useState<string>(() => {
+    try { return localStorage.getItem(CONV_STORAGE_KEY) || "default"; } catch { return "default"; }
+  });
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [storage, setStorage] = useState<StorageStats | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
   const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [activeRequests, setActiveRequests] = useState<ActiveRequest[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -270,10 +354,17 @@ export default function CoachPage({
   });
   const [modelOpen, setModelOpen] = useState(false);
   const [lastModelUsed, setLastModelUsed] = useState<string | null>(null);
-  const [confirmNewChat, setConfirmNewChat] = useState(false);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [confirmClearConv, setConfirmClearConv] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
+
+  // Synchronous concurrency lock + stale-response race protection
+  const sendLockRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const activeConvRef = useRef(conversationId);
+  const pollTimerRef = useRef<number | null>(null);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -284,24 +375,96 @@ export default function CoachPage({
   const recTimerRef = useRef<number | null>(null);
   const cancelRecRef = useRef(false);
 
+  useEffect(() => {
+    activeConvRef.current = conversationId;
+    try { localStorage.setItem(CONV_STORAGE_KEY, conversationId); } catch {}
+  }, [conversationId]);
+
   const scrollToBottom = (instant = false) => {
     window.requestAnimationFrame(() => {
       endRef.current?.scrollIntoView({ behavior: instant ? "instant" : "smooth", block: "end" });
     });
   };
 
-  const load = (instant = false) => {
-    apiFetch<{ messages: ChatMsg[] }>("/api/coach/messages")
-      .then((res) => {
-        const remote = res.messages || [];
-        setMessages((prev) => {
-          const failedLocal = prev.filter((m) => m.failed);
-          return failedLocal.length ? [...remote, ...failedLocal] : remote;
-        });
-        window.setTimeout(() => scrollToBottom(instant), 40);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load messages"));
+  const clearPoll = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
   };
+
+  const refreshConversations = async () => {
+    try {
+      const data = await apiFetch<{ conversations: ConversationSummary[]; storage: StorageStats }>("/api/coach/conversations");
+      setConversations(data.conversations || []);
+      setStorage(data.storage || null);
+    } catch {
+      // non-fatal
+    }
+  };
+
+  const loadConversation = async (convId: string, instant = false) => {
+    const seq = ++loadSeqRef.current;
+    try {
+      const res = await apiFetch<{
+        conversationId: string;
+        messages: ChatMsg[];
+        activeRequests: ActiveRequest[];
+        storage?: StorageStats;
+      }>(`/api/coach/conversations/${encodeURIComponent(convId)}/messages`);
+      // Ignore stale responses if user switched conversations
+      if (seq !== loadSeqRef.current || activeConvRef.current !== convId) return;
+
+      const remote = res.messages || [];
+      setMessages((prev) => {
+        const unsentLocal = prev.filter((m) => m.localOnly && m.conversation_id === convId);
+        return unsentLocal.length ? [...remote, ...unsentLocal] : remote;
+      });
+      setActiveRequests(res.activeRequests || []);
+      if (res.storage) setStorage(res.storage);
+
+      const lastAssistant = [...remote].reverse().find((m) => m.role === "assistant" && m.model_used);
+      if (lastAssistant?.model_used) setLastModelUsed(lastAssistant.model_used);
+
+      window.setTimeout(() => scrollToBottom(instant), 40);
+    } catch (e) {
+      if (seq !== loadSeqRef.current) return;
+      setError(e instanceof Error ? e.message : "Failed to load conversation");
+    }
+  };
+
+  // Auto-poll any in-flight (accepted / generating) requests for the active conversation
+  useEffect(() => {
+    clearPoll();
+    const pending = activeRequests.find((r) => r.status === "accepted" || r.status === "generating");
+    if (!pending) return;
+
+    const convSnapshot = pending.conversationId;
+    pollTimerRef.current = window.setTimeout(async () => {
+      if (activeConvRef.current !== convSnapshot) return;
+      try {
+        const state = await apiFetch<CoachRequestView>(`/api/coach/requests/${encodeURIComponent(pending.requestId)}`);
+        if (activeConvRef.current !== convSnapshot) return;
+        if (state.status === "completed") {
+          if (state.modelUsed) setLastModelUsed(state.modelUsed);
+          if (state.actions?.length) onLogged();
+          await loadConversation(convSnapshot, false);
+          void refreshConversations();
+        } else if (state.status === "failed" || state.status === "interrupted") {
+          await loadConversation(convSnapshot, false);
+        } else {
+          // Keep polling while generating
+          setActiveRequests((prev) =>
+            prev.map((r) => (r.requestId === state.requestId ? { ...r, status: state.status } : r))
+          );
+        }
+      } catch {
+        // Retry poll once on next cycle
+      }
+    }, 2200);
+
+    return clearPoll;
+  }, [activeRequests]);
 
   const clearRecTimer = () => {
     if (recTimerRef.current !== null) {
@@ -332,8 +495,10 @@ export default function CoachPage({
   };
 
   useEffect(() => {
-    load(true);
+    void loadConversation(conversationId, true);
+    void refreshConversations();
     return () => {
+      clearPoll();
       stopMic(true);
       onTypingChange?.(false);
     };
@@ -427,152 +592,306 @@ export default function CoachPage({
   };
 
   const handleNewChat = async () => {
-    if (!confirmNewChat) {
-      setConfirmNewChat(true);
+    clearPoll();
+    setError(null);
+    setDrawerOpen(false);
+    setModelOpen(false);
+    try {
+      const res = await apiFetch<{ conversation: ConversationSummary }>("/api/coach/conversations", {
+        method: "POST",
+        body: JSON.stringify({ title: "New chat" })
+      });
+      const newId = res.conversation.id;
+      activeConvRef.current = newId;
+      setConversationId(newId);
+      setMessages([]);
+      setActiveRequests([]);
+      setLastModelUsed(null);
+      void refreshConversations();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not start new chat");
+    }
+  };
+
+  const switchConversation = (convId: string) => {
+    clearPoll();
+    setError(null);
+    setDrawerOpen(false);
+    activeConvRef.current = convId;
+    setConversationId(convId);
+    setMessages([]);
+    setActiveRequests([]);
+    void loadConversation(convId, true);
+  };
+
+  const handleClearConversation = async (convId: string) => {
+    if (confirmClearConv !== convId) {
+      setConfirmClearConv(convId);
       return;
     }
-    setConfirmNewChat(false);
+    setConfirmClearConv(null);
     try {
-      await apiFetch("/api/coach/reset", { method: "POST" });
-      setMessages([]);
-      setLastModelUsed(null);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not clear chat");
-    }
-  };
-
-  const makeClientId = () =>
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `cm_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-
-  const reconcileAfterDrop = async (tempId: number, prompt: string, prevMaxId: number): Promise<boolean> => {
-    for (let attempt = 0; attempt < 12; attempt++) {
-      try {
-        const res = await apiFetch<{ messages: ChatMsg[] }>("/api/coach/messages");
-        const remote = res.messages || [];
-        const newer = remote.filter((m) => m.id > prevMaxId);
-        const sawUser = newer.some((m) => m.role === "user" && m.content.trim() === prompt.trim());
-        if (sawUser) {
-          setMessages(remote);
-          window.setTimeout(() => scrollToBottom(false), 30);
-          const last = newer[newer.length - 1];
-          if (last && last.role === "assistant") {
-            return true;
-          }
-        } else if (attempt === 0) {
-          // Prompt didn't reach the server — let user retry immediately
-          return false;
-        }
-      } catch {
-        // Still offline — if first check fails, stop waiting and show Retry
-        if (attempt === 0) return false;
+      await apiFetch(`/api/coach/conversations/${encodeURIComponent(convId)}/reset`, { method: "POST" });
+      if (activeConvRef.current === convId) {
+        setMessages([]);
+        setActiveRequests([]);
+        setLastModelUsed(null);
       }
-      await new Promise((r) => window.setTimeout(r, 2500));
+      void refreshConversations();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not clear conversation");
     }
-    return false;
   };
 
-  const send = async (retryMsg?: ChatMsg) => {
-    if (sending) return;
-    const isRetry = Boolean(retryMsg);
-    const text = isRetry ? retryMsg!.content : input.trim();
-    const currentImg = isRetry ? retryMsg!.retryImg ?? null : img;
-    const modelToUse = isRetry ? retryMsg!.retryModel : (selectedModel || undefined);
+  const send = async (retryLocal?: ChatMsg) => {
+    // Synchronous ref lock prevents double-tap / Enter+click race
+    if (sendLockRef.current) return;
+    const isLocalRetry = Boolean(retryLocal);
+    const text = isLocalRetry ? retryLocal!.content : input.trim();
+    const currentImg = isLocalRetry ? retryLocal!.retryImg ?? null : img;
+    const modelToUse = isLocalRetry ? retryLocal!.retryModel : (selectedModel || undefined);
     if (!text && !currentImg) return;
-    const prompt = text || "Analyze this photo.";
-    const tempId = isRetry ? retryMsg!.id : -Date.now();
-    const clientMessageId = isRetry && retryMsg!.clientMessageId ? retryMsg!.clientMessageId : makeClientId();
-    const prevMaxId = messages.reduce((max, m) => (m.id > max ? m.id : max), 0);
 
-    if (!isRetry) {
+    const convId = activeConvRef.current;
+    const prompt = text || "Analyze this photo.";
+    const requestId = isLocalRetry && retryLocal!.request_id ? retryLocal!.request_id : makeRequestId();
+    const tempId = isLocalRetry ? retryLocal!.id : -Date.now();
+
+    sendLockRef.current = true;
+    setSending(true);
+    setError(null);
+    setModelOpen(false);
+    if (!isLocalRetry) {
       setInput("");
       setImg(null);
     }
-    setError(null);
-    setSending(true);
-    setModelOpen(false);
+
     setMessages((prev) =>
-      isRetry
-        ? prev.map((m) => (m.id === tempId ? { ...m, failed: false, errorText: undefined, clientMessageId } : m))
-        : [...prev, { id: tempId, role: "user", content: prompt, has_image: currentImg ? 1 : 0, retryImg: currentImg, retryModel: modelToUse, clientMessageId }]
+      isLocalRetry
+        ? prev.map((m) => (m.id === tempId ? { ...m, failed: false, errorText: undefined } : m))
+        : [
+            ...prev,
+            {
+              id: tempId,
+              conversation_id: convId,
+              request_id: requestId,
+              role: "user",
+              content: prompt,
+              has_image: currentImg ? 1 : 0,
+              localOnly: true,
+              retryImg: currentImg,
+              retryModel: modelToUse
+            }
+          ]
     );
     window.setTimeout(() => scrollToBottom(false), 30);
 
     try {
-      const out = await apiFetch<{
-        reply: string;
-        actions?: ChatActionBadge[];
-        modelUsed?: string;
-      }>("/api/coach/chat", {
+      const view = await apiFetch<CoachRequestView>("/api/coach/chat", {
         method: "POST",
         body: JSON.stringify({
+          requestId,
+          conversationId: convId,
           message: prompt,
           imageBase64: currentImg?.base64,
           imageMimeType: currentImg?.mimeType,
-          model: modelToUse,
-          clientMessageId
+          model: modelToUse
         })
       });
-      if (out.modelUsed) setLastModelUsed(out.modelUsed);
-      if (out.actions?.length) onLogged();
-      setMessages((prev) => prev.filter((m) => m.id !== tempId));
-      load(false);
-    } catch (err) {
-      const recovered = await reconcileAfterDrop(tempId, prompt, prevMaxId);
-      if (recovered) {
-        onLogged();
-        return;
+
+      if (activeConvRef.current === convId) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        if (view.modelUsed) setLastModelUsed(view.modelUsed);
+        if (view.actions?.length) onLogged();
+        await loadConversation(convId, false);
       }
-      const msg = err instanceof Error ? err.message : "Failed to fetch";
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === tempId
-            ? { ...m, failed: true, errorText: msg, retryImg: currentImg, retryModel: modelToUse, clientMessageId }
-            : m
-        )
-      );
-      window.setTimeout(() => scrollToBottom(false), 30);
+      void refreshConversations();
+    } catch (err) {
+      // Reconcile against durable server request state before showing Retry!
+      try {
+        const existing = await apiFetch<CoachRequestView>(`/api/coach/requests/${encodeURIComponent(requestId)}`);
+        if (activeConvRef.current === convId) {
+          setMessages((prev) => prev.filter((m) => m.id !== tempId));
+          if (existing.modelUsed) setLastModelUsed(existing.modelUsed);
+          if (existing.actions?.length) onLogged();
+          await loadConversation(convId, false);
+        }
+        return;
+      } catch {
+        // Server truly never accepted this request — keep user prompt visible with Retry/Edit/Dismiss
+      }
+
+      if (activeConvRef.current === convId) {
+        const msg = err instanceof Error ? err.message : "Network error";
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId
+              ? { ...m, failed: true, errorText: msg, retryImg: currentImg, retryModel: modelToUse, localOnly: true }
+              : m
+          )
+        );
+        window.setTimeout(() => scrollToBottom(false), 30);
+      }
     } finally {
+      sendLockRef.current = false;
       setSending(false);
     }
   };
 
-  const editFailedMessage = (m: ChatMsg) => {
+  const retryServerRequest = async (requestId: string) => {
+    if (sendLockRef.current) return;
+    const convId = activeConvRef.current;
+    sendLockRef.current = true;
+    setSending(true);
+    setError(null);
+    setActiveRequests((prev) =>
+      prev.map((r) => (r.requestId === requestId ? { ...r, status: "generating", error: null } : r))
+    );
+    try {
+      const view = await apiFetch<CoachRequestView>(`/api/coach/requests/${encodeURIComponent(requestId)}/retry`, {
+        method: "POST"
+      });
+      if (activeConvRef.current === convId) {
+        if (view.modelUsed) setLastModelUsed(view.modelUsed);
+        if (view.actions?.length) onLogged();
+        await loadConversation(convId, false);
+      }
+    } catch {
+      if (activeConvRef.current === convId) {
+        await loadConversation(convId, false);
+      }
+    } finally {
+      sendLockRef.current = false;
+      setSending(false);
+    }
+  };
+
+  const editLocalMessage = (m: ChatMsg) => {
     setInput(m.content);
     if (m.retryImg) setImg(m.retryImg);
     setMessages((prev) => prev.filter((x) => x.id !== m.id));
     window.setTimeout(() => textareaRef.current?.focus(), 40);
   };
 
-  const dismissFailedMessage = (id: number) => {
+  const dismissLocalMessage = (id: number) => {
     setMessages((prev) => prev.filter((x) => x.id !== id));
   };
 
+  const copyReply = async (m: ChatMsg) => {
+    try {
+      await navigator.clipboard.writeText(m.content);
+      setCopiedId(m.id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === m.id ? null : prev)), 1500);
+    } catch {
+      // ignore
+    }
+  };
+
   const curModel = MODELS.find((x) => x.id === selectedModel) || MODELS[0];
+  const hasGenerating = sending || activeRequests.some((r) => r.status === "accepted" || r.status === "generating");
+  const reqByUserMsgId = new Map<number, ActiveRequest>();
+  activeRequests.forEach((r) => {
+    if (r.userMessageId) reqByUserMsgId.set(r.userMessageId, r);
+  });
 
   return (
     <div className="min-h-[calc(100vh-140px)] flex flex-col pb-40">
-      {/* Minimal Gemini-style top action row */}
-      <div className="flex items-center justify-end pb-2">
+      {/* Minimal Gemini-style top bar: Chats drawer + New chat */}
+      <div className="flex items-center justify-between gap-2 pb-2 relative">
         <button
           type="button"
-          onClick={handleNewChat}
-          onBlur={() => setConfirmNewChat(false)}
-          className={`h-8 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
-            confirmNewChat
-              ? "bg-[var(--rose)] text-white border-transparent"
-              : "bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]"
-          }`}
+          onClick={() => {
+            setDrawerOpen((v) => !v);
+            void refreshConversations();
+          }}
+          className="h-8 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer border bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]"
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          <span>Chats</span>
+          {storage && (
+            <span className="text-[10.5px] opacity-70 tabular">
+              · {formatBytes(storage.totalBytes)}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleNewChat()}
+          className="h-8 px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer border bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]"
         >
           <SquarePen className="w-3.5 h-3.5" />
-          {confirmNewChat ? "Tap to clear" : "New chat"}
+          New chat
         </button>
+
+        {drawerOpen && (
+          <div
+            className="absolute top-10 left-0 right-0 max-h-[60vh] overflow-y-auto rounded-2xl border border-[var(--border)] shadow-2xl p-2 z-40 space-y-1"
+            style={{ background: "var(--card)" }}
+          >
+            <div className="flex items-center justify-between px-2 py-1 text-[11px] text-[var(--muted)] border-b border-[var(--border)]/60 mb-1">
+              <span>
+                {storage ? `${storage.conversations} chats · ${storage.messages} msgs · ${formatBytes(storage.totalBytes)}` : "Saved chats"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                className="p-0.5 bg-transparent border-0 text-[var(--muted)] cursor-pointer"
+                aria-label="Close chats"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {conversations.length === 0 ? (
+              <div className="px-2 py-3 text-[12.5px] text-[var(--muted)] text-center">No saved conversations yet.</div>
+            ) : (
+              conversations.map((c) => {
+                const active = c.id === conversationId;
+                return (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl"
+                    style={{ background: active ? "var(--teal-soft)" : "transparent" }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => switchConversation(c.id)}
+                      className="min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer"
+                    >
+                      <div
+                        className="text-[13px] font-semibold truncate"
+                        style={{ color: active ? "var(--teal)" : "var(--text)" }}
+                      >
+                        {c.title}
+                      </div>
+                      <div className="text-[10.5px] text-[var(--muted)] tabular">
+                        {c.message_count} msgs · {formatBytes(c.storage_bytes)}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleClearConversation(c.id)}
+                      onBlur={() => setConfirmClearConv(null)}
+                      className={`h-7 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 border-0 cursor-pointer shrink-0 ${
+                        confirmClearConv === c.id
+                          ? "bg-[var(--rose)] text-white"
+                          : "bg-transparent text-[var(--muted)] hover:text-[var(--rose)]"
+                      }`}
+                      aria-label="Clear conversation"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      {confirmClearConv === c.id ? "Clear?" : ""}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Empty Welcome Screen (clean Gemini canvas) */}
-      {messages.length === 0 && !sending && (
+      {/* Empty Welcome Screen */}
+      {messages.length === 0 && !hasGenerating && (
         <div className="flex-1 flex flex-col items-center justify-center text-center py-16 space-y-2">
           <div
             className="w-12 h-12 rounded-2xl inline-flex items-center justify-center mb-1"
@@ -585,55 +904,65 @@ export default function CoachPage({
         </div>
       )}
 
-      {/* Clean Gemini Conversation Thread */}
+      {/* Clean Conversation Thread */}
       <div className="space-y-6">
         {messages.map((m) => {
           if (m.role === "user") {
+            const serverReq = reqByUserMsgId.get(m.id);
+            const isFailed = Boolean(m.failed || (serverReq && (serverReq.status === "failed" || serverReq.status === "interrupted")));
+            const errMsg = m.errorText || serverReq?.error?.message;
+
             return (
-              <div key={m.id} className="flex flex-col items-end gap-1.5">
+              <div key={`${m.id}-${m.request_id || ""}`} className="flex flex-col items-end gap-1.5">
                 <div
                   className={`max-w-[84%] rounded-[22px] rounded-br-md px-4 py-2.5 text-[var(--text)] text-[15.5px] leading-snug ${
-                    m.failed
-                      ? "bg-[var(--surface-2)] border border-[var(--rose)]/60"
-                      : "bg-[var(--surface-2)]"
+                    isFailed ? "bg-[var(--surface-2)] border border-[var(--rose)]/60" : "bg-[var(--surface-2)]"
                   }`}
                 >
                   {m.content}
                 </div>
-                {m.failed && (
+                {isFailed && (
                   <div className="flex flex-wrap items-center justify-end gap-1.5 max-w-[88%] pr-1">
-                    <span className="text-[11.5px] text-[var(--rose)] truncate max-w-[180px]">
-                      {m.errorText || "Failed to send"}
+                    <span className="text-[11.5px] text-[var(--rose)] truncate max-w-[200px]">
+                      {errMsg || "Request failed"}
                     </span>
                     <button
                       type="button"
-                      disabled={sending}
-                      onClick={() => void send(m)}
+                      disabled={hasGenerating}
+                      onClick={() => {
+                        if (serverReq) void retryServerRequest(serverReq.requestId);
+                        else void send(m);
+                      }}
                       className="h-6 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer border border-[var(--rose)]/40 bg-[var(--rose)]/12 text-[var(--rose)] hover:bg-[var(--rose)]/20 disabled:opacity-40"
                     >
                       <RotateCcw className="w-3 h-3" />
                       Retry
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => editFailedMessage(m)}
-                      className="h-6 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center cursor-pointer border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => dismissFailedMessage(m.id)}
-                      className="w-6 h-6 rounded-full inline-flex items-center justify-center cursor-pointer border-0 bg-transparent text-[var(--muted)] hover:text-[var(--text)]"
-                      aria-label="Dismiss failed message"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    {m.localOnly && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => editLocalMessage(m)}
+                          className="h-6 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center cursor-pointer border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => dismissLocalMessage(m.id)}
+                          className="w-6 h-6 rounded-full inline-flex items-center justify-center cursor-pointer border-0 bg-transparent text-[var(--muted)] hover:text-[var(--text)]"
+                          aria-label="Dismiss failed message"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
             );
           }
+
           const actions = parseActions(m.draft_json);
           return (
             <div key={m.id} className="space-y-2.5">
@@ -663,13 +992,26 @@ export default function CoachPage({
                       })}
                     </div>
                   )}
+                  <div className="flex items-center gap-2 text-[10.5px] text-[var(--muted)]">
+                    <button
+                      type="button"
+                      onClick={() => void copyReply(m)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-transparent hover:bg-[var(--surface-2)] text-[var(--muted)] hover:text-[var(--text)] border-0 cursor-pointer"
+                    >
+                      {copiedId === m.id ? <Check className="w-3 h-3 text-[var(--teal)]" /> : <Copy className="w-3 h-3" />}
+                      {copiedId === m.id ? "Copied" : "Copy"}
+                    </button>
+                    {m.model_used && (
+                      <span className="opacity-70">{m.model_used.replace(/^gemini-/, "")}</span>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
           );
         })}
 
-        {sending && (
+        {hasGenerating && (
           <div className="flex items-center gap-2.5 text-[var(--muted)] animate-pulse">
             <span className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-[#3b82f6]/15 text-[#60a5fa]">
               <Sparkles className="w-3.5 h-3.5" />
@@ -824,7 +1166,7 @@ export default function CoachPage({
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => void send()}
-                disabled={sending || (!input.trim() && !img)}
+                disabled={hasGenerating || (!input.trim() && !img)}
                 className="w-9 h-9 rounded-full bg-[#3b82f6] text-white inline-flex items-center justify-center cursor-pointer border-0 disabled:opacity-35 transition-opacity"
                 aria-label="Send"
               >
